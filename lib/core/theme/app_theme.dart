@@ -65,10 +65,12 @@ class AppTheme {
     final styled = _applyDesignStyle(generated, palette, designStyle);
     final scheme = styled.scheme ?? generated;
     final isDark = styled.brightness == Brightness.dark;
-    final textTheme = Typography.material2021(
+    final baseTypography = Typography.material2021(
       platform: TargetPlatform.android,
       colorScheme: scheme,
-    ).black.apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface);
+    );
+    final textTheme = (isDark ? baseTypography.white : baseTypography.black)
+        .apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface);
 
     return ThemeData(
       useMaterial3: true,

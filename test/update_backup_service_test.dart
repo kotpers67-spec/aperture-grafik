@@ -31,11 +31,75 @@ void main() {
 
       expect(await File(first.path).exists(), isFalse);
       expect(await latest.readAsString(), '{"revision":3}');
-      final backups = await Directory(
-        '${directory.path}${Platform.pathSeparator}backups',
-      ).list().where((entry) => entry.path.endsWith('.json')).toList();
+      final backups = await service.listBackups(documentsDirectory: directory);
       expect(backups, hasLength(2));
-      expect(backups.any((entry) => entry.path == latest.path), isTrue);
+      expect(backups.first.path, latest.path);
     },
   );
+
+  test('does not overwrite backups created at the same timestamp', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'aperture_backups_same_ts_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    const service = UpdateBackupService(maxBackups: 4);
+    final stamp = DateTime.utc(2026, 10, 2, 12);
+
+    final a = await service.createBackup(
+      documentsDirectory: directory,
+      contents: '{"revision":1}',
+      timestamp: stamp,
+    );
+    final b = await service.createBackup(
+      documentsDirectory: directory,
+      contents: '{"revision":2}',
+      timestamp: stamp,
+    );
+
+    expect(a.path, isNot(b.path));
+    expect(await a.exists(), isTrue);
+    expect(await b.exists(), isTrue);
+    expect(await service.restoreBackup(a), '{"revision":1}');
+    expect(await service.restoreBackup(b), '{"revision":2}');
+  });
+
+  test('rejects invalid or empty JSON on backup and restore', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'aperture_backups_invalid_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    const service = UpdateBackupService();
+
+    await expectLater(
+      service.createBackup(documentsDirectory: directory, contents: '   '),
+      throwsFormatException,
+    );
+    await expectLater(
+      service.createBackup(documentsDirectory: directory, contents: '{broken'),
+      throwsFormatException,
+    );
+
+    final corrupted = File('${directory.path}${Platform.pathSeparator}bad.json');
+    await corrupted.writeAsString('{broken');
+    await expectLater(
+      service.restoreBackup(corrupted),
+      throwsFormatException,
+    );
+  });
+
+  test('rejects non-positive maxBackups at runtime', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'aperture_backups_max_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    const service = UpdateBackupService(maxBackups: 0);
+
+    await expectLater(
+      service.createBackup(
+        documentsDirectory: directory,
+        contents: '{"revision":1}',
+      ),
+      throwsArgumentError,
+    );
+  });
 }

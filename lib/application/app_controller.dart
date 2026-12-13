@@ -53,9 +53,11 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
   Future<void> initialize() async {
     try {
       final loaded = await _repository.load();
+      if (!mounted) return;
       _lastPersistedState = loaded;
       state = AsyncValue.data(loaded);
     } catch (error, stackTrace) {
+      if (!mounted) return;
       state = AsyncValue.error(error, stackTrace);
     }
   }
@@ -63,6 +65,7 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
   AppState get _data => state.requireValue;
 
   Future<void> _save(AppState value) async {
+    if (!mounted) return;
     onSaveError(null);
     state = AsyncValue.data(value);
     _saveTail = _saveTail.then((_) async {
@@ -75,7 +78,7 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
         // A newer save persists a complete state snapshot and will report its
         // own failure if it also cannot be written.
         final persisted = _lastPersistedState;
-        if (identical(state.asData?.value, value) && persisted != null) {
+        if (mounted && identical(state.asData?.value, value) && persisted != null) {
           state = AsyncValue.data(persisted);
           onSaveError(error);
         }
@@ -90,6 +93,7 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     required PaymentSettings payment,
     required List<String> colleagueNames,
   }) async {
+    if (!state.hasValue) return;
     final now = DateTime.now();
     final colors = <int>[
       0xFF2F80ED,
@@ -127,6 +131,7 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
   }
 
   Future<void> updateSettings(AppSettings settings) async {
+    if (!state.hasValue) return;
     final restoreAdaptiveEarnings =
         _data.settings.adaptiveSalaryEnabled && !settings.adaptiveSalaryEnabled;
     if (!restoreAdaptiveEarnings) {
@@ -153,14 +158,18 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     await _save(_data.copyWith(settings: settings, shifts: restoredShifts));
   }
 
-  Future<void> updateSchedule(Schedule schedule) =>
-      _save(_data.copyWith(schedule: schedule));
+  Future<void> updateSchedule(Schedule schedule) async {
+    if (!state.hasValue) return;
+    await _save(_data.copyWith(schedule: schedule));
+  }
 
-  Future<void> updatePayment(PaymentSettings payment) =>
-      _save(_data.copyWith(payment: payment));
+  Future<void> updatePayment(PaymentSettings payment) async {
+    if (!state.hasValue) return;
+    await _save(_data.copyWith(payment: payment));
+  }
 
   Future<void> addColleague(String name) async {
-    if (name.trim().isEmpty) return;
+    if (!state.hasValue || name.trim().isEmpty) return;
     final now = DateTime.now();
     const colors = <int>[
       0xFF2F80ED,
@@ -180,6 +189,7 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
   }
 
   Future<void> deleteColleague(String id) async {
+    if (!state.hasValue) return;
     await _save(
       _data.copyWith(
         colleagues: _data.colleagues.where((item) => item.id != id).toList(),
@@ -210,6 +220,11 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     int? customHourlyRateMinor,
     int? manualEarningsMinor,
   }) async {
+    if (!state.hasValue) return;
+    final existing = id == null
+        ? null
+        : _data.shifts.where((item) => item.id == id).firstOrNull;
+    if (id != null && existing == null) return;
     final now = DateTime.now();
     final shiftEnd = end.isBefore(start) ? end.add(const Duration(days: 1)) : end;
     final durationMinutes = shiftEnd.difference(start).inMinutes;
@@ -237,26 +252,7 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
       customDailyRateMinor: customDailyRateMinor,
       customHourlyRateMinor: customHourlyRateMinor,
       manualEarningsMinor: manualEarningsMinor,
-      createdAt: id == null
-          ? now
-          : _data.shifts
-                .firstWhere(
-                  (item) => item.id == id,
-                  orElse: () => Shift(
-                    id: '',
-                    date: now,
-                    kind: ShiftKind.scheduled,
-                    actualStart: now,
-                    actualEnd: now,
-                    colleagueIds: const [],
-                    revenueMinor: 0,
-                    earningsMinor: 0,
-                    comment: '',
-                    createdAt: now,
-                    updatedAt: now,
-                  ),
-                )
-                .createdAt,
+      createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     );
     final others = _data.shifts.where((item) => item.id != shift.id).toList();
@@ -267,11 +263,14 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     );
   }
 
-  Future<void> deleteShift(String id) => _save(
-    _data.copyWith(
-      shifts: _data.shifts.where((item) => item.id != id).toList(),
-    ),
-  );
+  Future<void> deleteShift(String id) async {
+    if (!state.hasValue) return;
+    await _save(
+      _data.copyWith(
+        shifts: _data.shifts.where((item) => item.id != id).toList(),
+      ),
+    );
+  }
 
   Future<void> savePayout({
     String? id,
@@ -280,6 +279,11 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     required int amountMinor,
     required String comment,
   }) async {
+    if (!state.hasValue) return;
+    final existing = id == null
+        ? null
+        : _data.payouts.where((item) => item.id == id).firstOrNull;
+    if (id != null && existing == null) return;
     final now = DateTime.now();
     final payout = Payout(
       id: id ?? _uuid.v4(),
@@ -287,22 +291,7 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
       kind: kind,
       amountMinor: amountMinor,
       comment: comment.trim(),
-      createdAt: id == null
-          ? now
-          : _data.payouts
-                .firstWhere(
-                  (item) => item.id == id,
-                  orElse: () => Payout(
-                    id: '',
-                    date: now,
-                    kind: PayoutKind.advance,
-                    amountMinor: 0,
-                    comment: '',
-                    createdAt: now,
-                    updatedAt: now,
-                  ),
-                )
-                .createdAt,
+      createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     );
     final others = _data.payouts.where((item) => item.id != payout.id).toList();
@@ -313,46 +302,35 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     );
   }
 
-  /// Reconciles regular shifts in the period ending at [payout] to the
+  /// Reconciles regular shifts in the accrual month of [payout] to the
   /// earnings implied by the actual payout. Repeating the operation is safe:
   /// the target earnings and period membership do not depend on the current
   /// calculated shift amounts.
-  /// Returns the new base rate (minor units) for UI display.
+  /// Returns the new base rate (minor units) written into the shifts.
   Future<int> recalculateShiftsForPayout({
     required Payout payout,
     required int actualAmountMinor,
   }) async {
-    final allPayouts = [..._data.payouts]
-      ..sort((a, b) => a.date.compareTo(b.date));
-    final idx = allPayouts.indexWhere((p) => p.id == payout.id);
-    final prevPayout = idx > 0 ? allPayouts[idx - 1] : null;
+    if (!state.hasValue) return 0;
+    final isLateMonthAdvance =
+        _data.payment.advanceDay > _data.payment.salaryDay;
     final periodMonth = payout.kind == PayoutKind.advance
         ? _finance.advanceAccrualMonth(
             payout.date,
             advanceDay: _data.payment.advanceDay,
             salaryDay: _data.payment.salaryDay,
           )
-        : (prevPayout == null
-              ? DateTime(payout.date.year, payout.date.month, 1)
-              : DateTime(
-                  prevPayout.date.year,
-                  prevPayout.date.month,
-                  prevPayout.date.day,
-                ));
-    final periodStart = payout.kind == PayoutKind.advance
-        ? DateTime(
-            periodMonth.year,
-            periodMonth.month,
+        : DateTime(
+            payout.date.year,
+            payout.date.month - (isLateMonthAdvance ? 1 : 0),
             1,
-          ).subtract(const Duration(days: 1))
-        : periodMonth;
-    final periodEnd = payout.kind == PayoutKind.advance
-        ? DateTime(periodMonth.year, periodMonth.month + 1, 0)
-        : DateTime(payout.date.year, payout.date.month, payout.date.day);
+          );
+    final periodStart = DateTime(periodMonth.year, periodMonth.month, 1);
+    final periodEnd = DateTime(periodMonth.year, periodMonth.month + 1, 0);
 
     final periodShifts = _data.shifts.where((s) {
       final shiftDate = DateTime(s.date.year, s.date.month, s.date.day);
-      return shiftDate.isAfter(periodStart) && !shiftDate.isAfter(periodEnd);
+      return !shiftDate.isBefore(periodStart) && !shiftDate.isAfter(periodEnd);
     }).toList();
     final excluded = periodShifts
         .where(
@@ -373,10 +351,15 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
 
     if (included.isEmpty) return 0;
 
+    final trackRevenue = _data.payment.trackRevenue;
     final revenuePercent = _data.payment.revenuePercent;
+    int shiftRevenueShare(Shift s) => trackRevenue
+        ? (s.revenueMinor * (s.customRevenuePercent ?? revenuePercent) / 100)
+              .round()
+        : 0;
     final totalRevenue = included.fold<int>(
       0,
-      (sum, s) => sum + (s.revenueMinor * revenuePercent / 100).round(),
+      (sum, s) => sum + shiftRevenueShare(s),
     );
     final excludedTotal = excluded.fold<int>(
       0,
@@ -394,12 +377,17 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
         impliedTotalMinor = actualAmountMinor;
       }
     } else {
-      // Salary = total − advances → total = salary + advances in period
+      // Salary = total − advances → total = salary + advances for periodMonth
       final advancesInPeriod = _data.payouts
           .where((p) {
             if (p.kind != PayoutKind.advance || p.id == payout.id) return false;
-            final d = DateTime(p.date.year, p.date.month, p.date.day);
-            return d.isAfter(periodStart) && !d.isAfter(periodEnd);
+            final accrual = _finance.advanceAccrualMonth(
+              p.date,
+              advanceDay: _data.payment.advanceDay,
+              salaryDay: _data.payment.salaryDay,
+            );
+            return accrual.year == periodMonth.year &&
+                accrual.month == periodMonth.month;
           })
           .fold<int>(0, (sum, p) => sum + p.amountMinor);
       impliedTotalMinor = actualAmountMinor + advancesInPeriod;
@@ -410,12 +398,11 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     final reconciledPeriodRate = (adjustedTotal / included.length).round();
     final now = DateTime.now();
     final updatedIncluded = included.map((s) {
-      final rev = _data.payment.trackRevenue ? (s.revenueMinor * revenuePercent / 100).round() : 0;
+      final rev = shiftRevenueShare(s);
       // The entered payout is the source of truth for the reconciled rate;
       // do not cap it at the ordinary configured daily rate.
-      final reconciledRate = reconciledPeriodRate;
       return s.copyWith(
-        earningsMinor: reconciledRate + rev,
+        earningsMinor: reconciledPeriodRate + rev,
         updatedAt: now,
         adaptiveEarningsOriginalMinor:
             s.adaptiveEarningsOriginalMinor ?? s.earningsMinor,
@@ -430,14 +417,17 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
         shifts: updatedShifts..sort((a, b) => b.date.compareTo(a.date)),
       ),
     );
-    return reconciledPeriodRate.clamp(0, _data.payment.dailyRateMinor);
+    return reconciledPeriodRate;
   }
 
-  Future<void> deletePayout(String id) => _save(
-    _data.copyWith(
-      payouts: _data.payouts.where((item) => item.id != id).toList(),
-    ),
-  );
+  Future<void> deletePayout(String id) async {
+    if (!state.hasValue) return;
+    await _save(
+      _data.copyWith(
+        payouts: _data.payouts.where((item) => item.id != id).toList(),
+      ),
+    );
+  }
 
   Future<void> importBackup(String source) async {
     final decoded = jsonDecode(source);
@@ -445,10 +435,15 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
       throw const FormatException('Backup must contain an object.');
     }
     final parsed = AppState.fromJson(decoded);
-    await _saveTail;
-    await _repository.replace(parsed);
-    _lastPersistedState = parsed;
-    state = AsyncValue.data(parsed);
+    final importOp = _saveTail.then((_) async {
+      await _repository.replace(parsed);
+      _lastPersistedState = parsed;
+      if (!mounted) return;
+      onSaveError(null);
+      state = AsyncValue.data(parsed);
+    });
+    _saveTail = importOp.catchError((Object _) {});
+    await importOp;
   }
 
   String exportBackup() => _data.toBackupJson();

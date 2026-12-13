@@ -240,7 +240,7 @@ class PaymentSettings {
   final int hourlyRateMinor;
   final SalaryCalculationMode salaryMode;
 
-  int get salaryPercent => 100 - advancePercent;
+  int get salaryPercent => (100 - advancePercent.clamp(0, 100)).clamp(0, 100);
 
   PaymentSettings copyWith({
     int? dailyRateMinor,
@@ -256,9 +256,9 @@ class PaymentSettings {
   }) => PaymentSettings(
     dailyRateMinor: dailyRateMinor ?? this.dailyRateMinor,
     revenuePercent: revenuePercent ?? this.revenuePercent,
-    advanceDay: advanceDay ?? this.advanceDay,
-    salaryDay: salaryDay ?? this.salaryDay,
-    advancePercent: advancePercent ?? this.advancePercent,
+    advanceDay: (advanceDay ?? this.advanceDay).clamp(1, 31),
+    salaryDay: (salaryDay ?? this.salaryDay).clamp(1, 31),
+    advancePercent: (advancePercent ?? this.advancePercent).clamp(0, 100),
     trackRevenue: trackRevenue ?? this.trackRevenue,
     advanceMode: advanceMode ?? this.advanceMode,
     fixedAdvanceMinor: fixedAdvanceMinor ?? this.fixedAdvanceMinor,
@@ -283,8 +283,8 @@ class PaymentSettings {
       PaymentSettings(
         dailyRateMinor: (json['dailyRateMinor'] as num?)?.toInt() ?? 300000,
         revenuePercent: (json['revenuePercent'] as num?)?.toDouble() ?? 5,
-        advanceDay: (json['advanceDay'] as num?)?.toInt() ?? 15,
-        salaryDay: (json['salaryDay'] as num?)?.toInt() ?? 30,
+        advanceDay: ((json['advanceDay'] as num?)?.toInt() ?? 30).clamp(1, 31),
+        salaryDay: ((json['salaryDay'] as num?)?.toInt() ?? 15).clamp(1, 31),
         advancePercent: ((json['advancePercent'] as num?)?.toInt() ?? 30).clamp(
           0,
           100,
@@ -405,9 +405,13 @@ class Shift {
     String? comment,
     DateTime? updatedAt,
     double? customRevenuePercent,
+    bool clearCustomRevenuePercent = false,
     int? customDailyRateMinor,
+    bool clearCustomDailyRateMinor = false,
     int? customHourlyRateMinor,
+    bool clearCustomHourlyRateMinor = false,
     int? manualEarningsMinor,
+    bool clearManualEarningsMinor = false,
     bool clearAdaptiveEarningsOriginal = false,
     int? adaptiveEarningsOriginalMinor,
   }) => Shift(
@@ -422,11 +426,18 @@ class Shift {
     comment: comment ?? this.comment,
     createdAt: createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
-    customRevenuePercent: customRevenuePercent ?? this.customRevenuePercent,
-    customDailyRateMinor: customDailyRateMinor ?? this.customDailyRateMinor,
-    customHourlyRateMinor:
-        customHourlyRateMinor ?? this.customHourlyRateMinor,
-    manualEarningsMinor: manualEarningsMinor ?? this.manualEarningsMinor,
+    customRevenuePercent: clearCustomRevenuePercent
+        ? null
+        : customRevenuePercent ?? this.customRevenuePercent,
+    customDailyRateMinor: clearCustomDailyRateMinor
+        ? null
+        : customDailyRateMinor ?? this.customDailyRateMinor,
+    customHourlyRateMinor: clearCustomHourlyRateMinor
+        ? null
+        : customHourlyRateMinor ?? this.customHourlyRateMinor,
+    manualEarningsMinor: clearManualEarningsMinor
+        ? null
+        : manualEarningsMinor ?? this.manualEarningsMinor,
     adaptiveEarningsOriginalMinor: clearAdaptiveEarningsOriginal
         ? null
         : adaptiveEarningsOriginalMinor ?? this.adaptiveEarningsOriginalMinor,

@@ -1,0 +1,6 @@
+# Copy this file to android/key.properties and fill in your release keystore values.
+# NEVER commit android/key.properties or *.jks/*.keystore files to version control.
+storePassword=CHANGE_ME
+keyPassword=CHANGE_ME
+keyAlias=aperture_grafik_release
+storeFile=path/to/upload-keystore.jks

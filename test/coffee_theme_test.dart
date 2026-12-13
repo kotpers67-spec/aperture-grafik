@@ -1,4 +1,5 @@
 import 'package:aperture_grafik/core/theme/app_theme.dart';
+import 'package:aperture_grafik/domain/finance_service.dart';
 import 'package:aperture_grafik/domain/models.dart';
 import 'package:aperture_grafik/presentation/app_shell.dart';
 import 'package:flutter/material.dart';
@@ -181,6 +182,83 @@ void main() {
         await tester.pump(const Duration(milliseconds: 120));
         await tester.pump(const Duration(milliseconds: 300));
         expect(tester.takeException(), isNull, reason: style.name);
+      }
+    },
+  );
+
+  testWidgets(
+    'PayoutSummaryCard shows combined unrecorded payout and opens dialog on clock tap',
+    (tester) async {
+      await initializeDateFormatting();
+      tester.view.physicalSize = const Size(720, 1280);
+      tester.view.devicePixelRatio = 2;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final data = AppState.initial().copyWith(
+        settings: AppState.initial().settings.copyWith(
+          onboardingComplete: true,
+          language: AppLanguage.russian,
+        ),
+      );
+      final status = PayoutStatus(
+        nextKind: PayoutKind.salary,
+        nextDate: DateTime(2026, 12, 15),
+        daysLeft: 2,
+        lastPayout: null,
+        earnedSinceLastPayoutMinor: 3000000,
+        estimatedNextPayoutMinor: 1800000,
+        workedHoursInPeriod: 0,
+        estimatedNextPayoutHours: 0,
+        periodMonth: DateTime(2026, 11, 1),
+        unrecordedPayoutKind: PayoutKind.advance,
+        unrecordedPayoutAmountMinor: 1200000,
+        unrecordedPayoutDate: DateTime(2026, 11, 30),
+        unrecordedPayoutMonth: DateTime(2026, 11, 1),
+      );
+
+      for (final mode in [AppThemeMode.standard, AppThemeMode.chamber]) {
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: AppTheme.forMode(mode),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: const TextScaler.linear(1.3)),
+                child: child!,
+              ),
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  padding: const EdgeInsets.all(20),
+                  child: PayoutSummaryCard(
+                    data: data,
+                    statusOverride: status,
+                    onAddPayout: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: mode.name);
+
+        expect(find.textContaining('аванс'), findsWidgets);
+        final badge = find.byKey(
+          const ValueKey('unrecorded-payout-clock-badge'),
+        );
+        expect(badge, findsOneWidget);
+
+        await tester.tap(badge);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: '${mode.name} dialog');
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(find.textContaining('Вы не внесли аванс'), findsOneWidget);
+        expect(find.text('Внести аванс'), findsOneWidget);
+
+        await tester.tap(find.text('Отмена'));
+        await tester.pumpAndSettle();
       }
     },
   );

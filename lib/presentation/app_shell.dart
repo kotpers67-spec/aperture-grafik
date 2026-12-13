@@ -29,14 +29,14 @@ String _paymentSubtitle(AppState data, Strings strings) {
   final String rateStr;
   switch (pay.salaryMode) {
     case SalaryCalculationMode.hourly:
-      rateStr = '${money(data, pay.hourlyRateMinor)}/ч';
+      rateStr = '${money(data, pay.hourlyRateMinor)}${strings.perHour}';
       break;
     case SalaryCalculationMode.daily:
       rateStr = money(data, pay.dailyRateMinor);
       break;
     case SalaryCalculationMode.combined:
       rateStr =
-          '${money(data, pay.dailyRateMinor)} + ${money(data, pay.hourlyRateMinor)}/ч';
+          '${money(data, pay.dailyRateMinor)} + ${money(data, pay.hourlyRateMinor)}${strings.perHour}';
       break;
   }
   final revStr = pay.trackRevenue ? ' + ${pay.revenuePercent}%' : '';
@@ -100,11 +100,9 @@ class _AppShellState extends ConsumerState<AppShell> {
   Widget build(BuildContext context) {
     ref.listen(appSaveErrorProvider, (_, error) {
       if (error == null) return;
-      final language = ref
-          .read(appControllerProvider)
-          .requireValue
-          .settings
-          .language;
+      final language =
+          ref.read(appControllerProvider).asData?.value.settings.language ??
+          AppLanguage.russian;
       final ru = language == AppLanguage.russian;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
@@ -116,7 +114,24 @@ class _AppShellState extends ConsumerState<AppShell> {
         ),
       );
     });
-    final data = ref.watch(appControllerProvider).requireValue;
+    final asyncState = ref.watch(appControllerProvider);
+    if (asyncState.isLoading && !asyncState.hasValue) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (asyncState.hasError && !asyncState.hasValue) {
+      return Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              'Не удалось загрузить данные: ${asyncState.error}',
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
+      );
+    }
+    final data = asyncState.requireValue;
     final strings = Strings(data.settings.language);
     final pages = [
       HomePage(data: data),
@@ -665,7 +680,7 @@ class HomePage extends ConsumerWidget {
                 : Icons.weekend_outlined,
           ),
           const SizedBox(height: 22),
-          _PayoutSummaryCard(
+          PayoutSummaryCard(
             data: data,
             onAddPayout: () => showPayoutEditor(context, data: data),
           ),
@@ -1159,12 +1174,21 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
   }
 }
 
-class ProfilePage extends ConsumerWidget {
+class ProfilePage extends ConsumerStatefulWidget {
   const ProfilePage({required this.data, super.key});
   final AppState data;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ProfilePage> createState() => _ProfilePageState();
+}
+
+class _ProfilePageState extends ConsumerState<ProfilePage> {
+  late final Future<PackageInfo> _packageInfoFuture =
+      PackageInfo.fromPlatform();
+
+  @override
+  Widget build(BuildContext context) {
+    final data = widget.data;
     final strings = Strings(data.settings.language);
     final controller = ref.read(appControllerProvider.notifier);
     return _PageScaffold(
@@ -1313,7 +1337,7 @@ class ProfilePage extends ConsumerWidget {
           const SizedBox(height: 18),
           _SectionTitle(strings.isRu ? 'О приложении' : 'About'),
           FutureBuilder<PackageInfo>(
-            future: PackageInfo.fromPlatform(),
+            future: _packageInfoFuture,
             builder: (context, snap) {
               final ver = snap.hasData
                   ? 'Aperture Grafik ${displayVersion(snap.data!.version)}'
@@ -1474,7 +1498,9 @@ Future<void> _promptUpdate(
                 : null;
             final eta = progress.etaString(strings.isRu);
             final statusText = percent != null
-                ? (eta.isNotEmpty ? '$percent% · Осталось ~$eta' : '$percent%')
+                ? (eta.isNotEmpty
+                      ? '$percent% · ${strings.timeRemaining(eta)}'
+                      : '$percent%')
                 : strings.downloadingUpdate;
 
             return Column(
@@ -1696,7 +1722,7 @@ Future<void> _showRatingDialog(
                               : Icons.star_outline_rounded,
                           color: isFilled
                               ? Colors.amber.shade600
-                              : Colors.grey.shade400,
+                              : Theme.of(context).colorScheme.outlineVariant,
                         ),
                         onPressed: () {
                           setModalState(() {
@@ -1772,31 +1798,53 @@ Future<void> showPayoutEditor(
   BuildContext context, {
   required AppState data,
   Payout? existing,
+  PayoutKind? initialKind,
+  DateTime? initialDate,
+  int? initialAmountMinor,
 }) async {
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (context) => _PayoutEditor(data: data, existing: existing),
+    builder: (context) => _PayoutEditor(
+      data: data,
+      existing: existing,
+      initialKind: initialKind,
+      initialDate: initialDate,
+      initialAmountMinor: initialAmountMinor,
+    ),
   );
 }
 
 class _PayoutEditor extends ConsumerStatefulWidget {
-  const _PayoutEditor({required this.data, this.existing});
+  const _PayoutEditor({
+    required this.data,
+    this.existing,
+    this.initialKind,
+    this.initialDate,
+    this.initialAmountMinor,
+  });
   final AppState data;
   final Payout? existing;
+  final PayoutKind? initialKind;
+  final DateTime? initialDate;
+  final int? initialAmountMinor;
 
   @override
   ConsumerState<_PayoutEditor> createState() => _PayoutEditorState();
 }
 
 class _PayoutEditorState extends ConsumerState<_PayoutEditor> {
-  late DateTime date = widget.existing?.date ?? DateTime.now();
-  late PayoutKind kind = widget.existing?.kind ?? PayoutKind.advance;
+  late DateTime date =
+      widget.existing?.date ?? widget.initialDate ?? DateTime.now();
+  late PayoutKind kind =
+      widget.existing?.kind ?? widget.initialKind ?? PayoutKind.advance;
   late final TextEditingController amount = TextEditingController(
-    text: widget.existing == null
-        ? ''
-        : (widget.existing!.amountMinor / 100).toStringAsFixed(2),
+    text: widget.existing != null
+        ? (widget.existing!.amountMinor / 100).toStringAsFixed(2)
+        : (widget.initialAmountMinor != null && widget.initialAmountMinor! > 0
+              ? (widget.initialAmountMinor! / 100).toStringAsFixed(2)
+              : ''),
   );
   late final TextEditingController comment = TextEditingController(
     text: widget.existing?.comment ?? '',
@@ -1957,20 +2005,115 @@ class _PayoutEditorState extends ConsumerState<_PayoutEditor> {
   }
 }
 
-class _PayoutSummaryCard extends StatelessWidget {
-  const _PayoutSummaryCard({required this.data, required this.onAddPayout});
+class PayoutSummaryCard extends StatelessWidget {
+  const PayoutSummaryCard({
+    super.key,
+    required this.data,
+    required this.onAddPayout,
+    this.now,
+    this.statusOverride,
+  });
 
   final AppState data;
   final VoidCallback onAddPayout;
+  final DateTime? now;
+  final PayoutStatus? statusOverride;
+
+  Future<void> _showUnrecordedPayoutDialog(
+    BuildContext context, {
+    required Strings strings,
+    required String locale,
+    required PayoutStatus status,
+  }) async {
+    final unrecordedKind = status.unrecordedPayoutKind;
+    if (unrecordedKind == null) return;
+    final monthDate = status.unrecordedPayoutMonth ?? status.unrecordedPayoutDate;
+    final monthName = monthDate != null
+        ? DateFormat.MMMM(locale).format(monthDate)
+        : '';
+    final dateLabel = status.unrecordedPayoutDate != null
+        ? DateFormat.yMMMMd(locale).format(status.unrecordedPayoutDate!)
+        : null;
+    final scheme = Theme.of(context).colorScheme;
+    final shouldRecord = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        icon: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: scheme.errorContainer,
+            shape: BoxShape.circle,
+          ),
+          child: Icon(Icons.schedule_rounded, color: scheme.error),
+        ),
+        title: Text(
+          strings.unrecordedPayoutTitle(unrecordedKind, monthName),
+          textAlign: TextAlign.center,
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (dateLabel != null) ...[
+                Text(
+                  '${strings.plannedDate}: $dateLabel',
+                  style: Theme.of(dialogContext).textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+              ],
+              Text(
+                '${strings.estimatedAmount}: ${money(data, status.unrecordedPayoutAmountMinor)}',
+                style: Theme.of(dialogContext).textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: scheme.error,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                strings.unrecordedPayoutExplanation(unrecordedKind),
+                style: Theme.of(dialogContext).textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(strings.cancel),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            icon: const Icon(Icons.add_rounded, size: 18),
+            label: Text(strings.recordPayoutAction(unrecordedKind)),
+          ),
+        ],
+      ),
+    );
+    if (shouldRecord == true && context.mounted) {
+      await showPayoutEditor(
+        context,
+        data: data,
+        initialKind: unrecordedKind,
+        initialDate: status.unrecordedPayoutDate,
+        initialAmountMinor: status.unrecordedPayoutAmountMinor,
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final strings = Strings(data.settings.language);
     const finance = FinanceService();
-    final status = finance.calculatePayoutStatus(
-      state: data,
-      now: DateTime.now(),
-    );
+    final status =
+        statusOverride ??
+        finance.calculatePayoutStatus(state: data, now: now ?? DateTime.now());
     final scheme = Theme.of(context).colorScheme;
     final locale = strings.isRu ? 'ru_RU' : 'en_US';
 
@@ -1981,13 +2124,38 @@ class _PayoutSummaryCard extends StatelessWidget {
         ? (strings.isRu ? 'аванса' : strings.advance.toLowerCase())
         : (strings.isRu ? 'зарплаты' : strings.salary.toLowerCase());
 
-    final countdownText = status.daysLeft == 0
-        ? strings.todayIsPayoutDay
-        : (strings.isRu
-              ? 'До $kindGenitive осталось ${status.daysLeft} дн.'
-              : '${status.daysLeft} days until ${kindTitle.toLowerCase()}');
+    final String countdownText;
+    if (status.isOverdue || status.daysLeft < 0) {
+      final overdueDays = status.daysLeft.abs();
+      countdownText = strings.isRu
+          ? 'Просрочена выплата ($kindGenitive) на $overdueDays дн.'
+          : '$kindTitle overdue by $overdueDays days';
+    } else if (status.daysLeft == 0) {
+      countdownText = status.nextKind == PayoutKind.advance
+          ? strings.todayIsAdvanceDay
+          : strings.todayIsSalaryDay;
+    } else {
+      countdownText = strings.isRu
+          ? 'До $kindGenitive осталось ${status.daysLeft} дн.'
+          : '${status.daysLeft} days until ${kindTitle.toLowerCase()}';
+    }
 
     final dateFormatted = DateFormat.MMMMd(locale).format(status.nextDate);
+    final periodMonthLabel = status.periodMonth != null
+        ? DateFormat.MMMM(locale).format(status.periodMonth!)
+        : null;
+    final subtitleText = periodMonthLabel != null
+        ? (strings.isRu
+              ? '$kindTitle за $periodMonthLabel · ${strings.plannedDate}: $dateFormatted'
+              : '$kindTitle for $periodMonthLabel · ${strings.plannedDate}: $dateFormatted')
+        : '${strings.plannedDate}: $dateFormatted';
+
+    final hasUnrecorded =
+        status.unrecordedPayoutKind != null &&
+        status.unrecordedPayoutAmountMinor > 0;
+    final unrecordedKindLabel = status.unrecordedPayoutKind == PayoutKind.advance
+        ? strings.advance.toLowerCase()
+        : strings.salary.toLowerCase();
 
     return Card(
       margin: EdgeInsets.zero,
@@ -2000,6 +2168,7 @@ class _PayoutSummaryCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(18),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
@@ -2026,14 +2195,16 @@ class _PayoutSummaryCard extends StatelessWidget {
                         style: Theme.of(context).textTheme.titleMedium
                             ?.copyWith(
                               fontWeight: FontWeight.w700,
-                              color: status.daysLeft == 0
-                                  ? scheme.primary
-                                  : scheme.onSurface,
+                              color: status.isOverdue || status.daysLeft < 0
+                                  ? scheme.error
+                                  : (status.daysLeft == 0
+                                        ? scheme.primary
+                                        : scheme.onSurface),
                             ),
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '${strings.isRu ? "Плановая дата:" : "Target date:"} $dateFormatted',
+                        subtitleText,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
@@ -2052,6 +2223,7 @@ class _PayoutSummaryCard extends StatelessWidget {
             const Divider(height: 1),
             const SizedBox(height: 14),
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: Column(
@@ -2080,11 +2252,16 @@ class _PayoutSummaryCard extends StatelessWidget {
                             child: child,
                           ),
                         ),
-                        child: Text(
-                          money(data, status.earnedSinceLastPayoutMinor),
+                        child: FittedBox(
                           key: ValueKey(status.earnedSinceLastPayoutMinor),
-                          style: Theme.of(context).textTheme.titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w700),
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            money(data, status.earnedSinceLastPayoutMinor),
+                            maxLines: 1,
+                            style: Theme.of(context).textTheme.titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
                         ),
                       ),
                     ],
@@ -2123,21 +2300,87 @@ class _PayoutSummaryCard extends StatelessWidget {
                                 child: child,
                               ),
                             ),
-                        child: Text(
-                          money(data, status.estimatedNextPayoutMinor),
+                        child: FittedBox(
                           key: ValueKey(status.estimatedNextPayoutMinor),
-                          style: Theme.of(context).textTheme.titleMedium
-                              ?.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: scheme.primary,
-                              ),
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            money(data, status.estimatedNextPayoutMinor),
+                            maxLines: 1,
+                            style: Theme.of(context).textTheme.titleMedium
+                                ?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.primary,
+                                ),
+                          ),
                         ),
                       ),
+                      if (hasUnrecorded) ...[
+                        const SizedBox(height: 4),
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 6,
+                          runSpacing: 2,
+                          children: [
+                            Text(
+                              '+ ${money(data, status.unrecordedPayoutAmountMinor)} $unrecordedKindLabel',
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: scheme.error,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
+                            Tooltip(
+                              message: strings.unrecordedPayoutTooltip(
+                                status.unrecordedPayoutKind!,
+                              ),
+                              child: Semantics(
+                                button: true,
+                                label: strings.unrecordedPayoutTooltip(
+                                  status.unrecordedPayoutKind!,
+                                ),
+                                child: InkWell(
+                                  key: const ValueKey(
+                                    'unrecorded-payout-clock-badge',
+                                  ),
+                                  customBorder: const CircleBorder(),
+                                  onTap: () => _showUnrecordedPayoutDialog(
+                                    context,
+                                    strings: strings,
+                                    locale: locale,
+                                    status: status,
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(2),
+                                    child: Container(
+                                      width: 20,
+                                      height: 20,
+                                      decoration: BoxDecoration(
+                                        color: scheme.error,
+                                        shape: BoxShape.circle,
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: Icon(
+                                        Icons.schedule_rounded,
+                                        size: 13,
+                                        color: scheme.onError,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                       if (status.estimatedNextPayoutHours > 0)
-                        Text(
-                          strings.hoursLabel(status.estimatedNextPayoutHours),
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            strings.hoursLabel(status.estimatedNextPayoutHours),
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: scheme.onSurfaceVariant),
+                          ),
                         ),
                     ],
                   ),
@@ -2188,20 +2431,25 @@ class _PayoutsSection extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Row(
-                  children: [
-                    Icon(Icons.history_rounded, color: scheme.primary),
-                    const SizedBox(width: 8),
-                    Text(
-                      strings.payoutHistory,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
+                Expanded(
+                  child: Row(
+                    children: [
+                      Icon(Icons.history_rounded, color: scheme.primary),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          strings.payoutHistory,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
+                const SizedBox(width: 8),
                 FilledButton.tonalIcon(
                   onPressed: () => showPayoutEditor(context, data: data),
                   icon: const Icon(Icons.add_rounded, size: 18),
@@ -2382,7 +2630,7 @@ class _PayoutsSection extends StatelessWidget {
             Text(
               strings.isRu
                   ? 'Аванс — ${data.payment.advancePercent}% от заработка за месяц. Укажи фактически полученную сумму: пересчёт распределит её долю между $includedCount рабочими сменами месяца; обычная дневная ставка останется не выше ${money(data, data.payment.dailyRateMinor)}.'
-                  : 'After recording an advance, adjust earnings for $includedCount shifts since the previous payout.',
+                  : 'Advance is ${data.payment.advancePercent}% of monthly earnings. Enter the actual amount received to adjust $includedCount shifts in the accrual month.',
               style: Theme.of(
                 ctx,
               ).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
@@ -2441,15 +2689,13 @@ class _PayoutsSection extends StatelessWidget {
                                   actualAmountMinor: (amount * 100).round(),
                                 );
                             if (context.mounted && newRate > 0) {
-                              final rateStr = (newRate / 100).toStringAsFixed(
-                                0,
-                              );
+                              final rateStr = money(data, newRate);
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                   content: Text(
                                     strings.isRu
-                                        ? '✓ Пересчитано. Ставка за день: $rateStr ₽'
-                                        : '✓ Recalculated. Daily rate: $rateStr ₽',
+                                        ? '✓ Пересчитано. Ставка за день: $rateStr'
+                                        : '✓ Recalculated. Daily rate: $rateStr',
                                   ),
                                   duration: const Duration(seconds: 4),
                                 ),
@@ -2463,7 +2709,7 @@ class _PayoutsSection extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ).whenComplete(amountCtrl.dispose);
   }
 }
 
@@ -2600,8 +2846,11 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
         : ((num.tryParse(customHourlyRate.text.replaceAll(',', '.')) ?? 0) * 100)
               .round();
 
-    final workedMinutes = end.difference(start).inMinutes;
-    final workedHours = workedMinutes < 0 ? 0.0 : workedMinutes / 60.0;
+    final rawWorkedMinutes = end.difference(start).inMinutes;
+    final workedHours = _computeWorkedHours(start, end);
+    final effectiveEnd = rawWorkedMinutes < 0
+        ? end.add(const Duration(days: 1))
+        : end;
     final liveEarningsMinor = const FinanceService().earnings(
       revenueMinor: widget.data.payment.trackRevenue ? parsedRevenue : 0,
       payment: widget.data.payment,
@@ -2825,7 +3074,7 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
                             ),
                       ),
                       Text(
-                        '${(liveEarningsMinor / 100).toStringAsFixed(0)} ₽',
+                        money(widget.data, liveEarningsMinor),
                         style: Theme.of(context).textTheme.titleLarge?.copyWith(
                           fontWeight: FontWeight.bold,
                           color: Theme.of(context).colorScheme.primary,
@@ -2868,7 +3117,7 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
                     date: widget.date,
                     kind: widget.kind,
                     start: start,
-                    end: end,
+                    end: effectiveEnd,
                     colleagueIds: people.toList(),
                     revenueMinor: widget.data.payment.trackRevenue ? amount : 0,
                     comment: comment.text,
@@ -3046,10 +3295,12 @@ class _HeroCard extends StatelessWidget {
                     children: [
                       Icon(icon, size: 18, color: scheme.onPrimary),
                       const SizedBox(width: 8),
-                      Text(
-                        title,
-                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          color: scheme.onPrimary,
+                      Flexible(
+                        child: Text(
+                          title,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelLarge
+                              ?.copyWith(color: scheme.onPrimary),
                         ),
                       ),
                     ],
@@ -3232,13 +3483,16 @@ class _InlineShiftCompletionFormState
       );
     }
 
+    final effectiveEnd = _end.isBefore(_start)
+        ? _end.add(const Duration(days: 1))
+        : _end;
     await ref
         .read(appControllerProvider.notifier)
         .saveShift(
           date: widget.date,
           kind: widget.kind,
           start: _start,
-          end: _end,
+          end: effectiveEnd,
           colleagueIds: _colleagueIds.toList(),
           revenueMinor: widget.data.payment.trackRevenue ? revenueMinor : 0,
           comment: _comment.text,
@@ -3268,8 +3522,7 @@ class _InlineShiftCompletionFormState
                   100)
               .round();
 
-    final cardMins = _end.difference(_start).inMinutes;
-    final cardHours = cardMins < 0 ? 0.0 : cardMins / 60.0;
+    final cardHours = _computeWorkedHours(_start, _end);
     final liveEarningsMinor = const FinanceService().earnings(
       revenueMinor: widget.data.payment.trackRevenue ? parsedRevenue : 0,
       payment: widget.data.payment,
@@ -3524,7 +3777,7 @@ class _InlineShiftCompletionFormState
                               ),
                         ),
                         Text(
-                          '${(liveEarningsMinor / 100).toStringAsFixed(0)} ₽',
+                          money(widget.data, liveEarningsMinor),
                           style: Theme.of(context).textTheme.titleLarge
                               ?.copyWith(
                                 fontWeight: FontWeight.bold,
@@ -3865,13 +4118,19 @@ class _Avatar extends StatelessWidget {
   const _Avatar({required this.person});
   final Colleague person;
   @override
-  Widget build(BuildContext context) => CircleAvatar(
-    backgroundColor: Color(person.colorValue),
-    child: Text(
-      person.name.isEmpty ? '?' : person.name.characters.first.toUpperCase(),
-      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final bg = Color(person.colorValue);
+    final fg = ThemeData.estimateBrightnessForColor(bg) == Brightness.dark
+        ? Colors.white
+        : Colors.black87;
+    return CircleAvatar(
+      backgroundColor: bg,
+      child: Text(
+        person.name.isEmpty ? '?' : person.name.characters.first.toUpperCase(),
+        style: TextStyle(color: fg, fontWeight: FontWeight.bold),
+      ),
+    );
+  }
 }
 
 class _TimeTile extends StatelessWidget {
@@ -4012,6 +4271,16 @@ class _SettingsSwitch extends StatelessWidget {
   );
 }
 
+final Map<String, ThemeData> _cachedThemes = <String, ThemeData>{};
+
+ThemeData _themeForCached(
+  AppThemeMode mode, {
+  AppDesignStyle designStyle = AppDesignStyle.none,
+}) => _cachedThemes.putIfAbsent(
+  '${mode.name}-${designStyle.name}',
+  () => AppTheme.forMode(mode, designStyle: designStyle),
+);
+
 class _ThemePreview extends StatelessWidget {
   const _ThemePreview({required this.mode});
 
@@ -4019,7 +4288,7 @@ class _ThemePreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = AppTheme.forMode(mode).colorScheme;
+    final scheme = _themeForCached(mode).colorScheme;
     return SizedBox(
       width: 54,
       height: 30,
@@ -4161,10 +4430,11 @@ Future<void> _selectLanguage(
   AppState data,
   AppController controller,
 ) async {
+  final strings = Strings(data.settings.language);
   final result = await showDialog<AppLanguage>(
     context: context,
     builder: (context) => SimpleDialog(
-      title: const Text('Language'),
+      title: Text(strings.languageDialogTitle),
       children: AppLanguage.values
           .map(
             (item) => SimpleDialogOption(
@@ -4259,7 +4529,7 @@ class _DesignStylePreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = AppTheme.forMode(mode, designStyle: style);
+    final theme = _themeForCached(mode, designStyle: style);
     final colors = [theme.colorScheme.primary, theme.scaffoldBackgroundColor];
     return Container(
       width: 48,
@@ -4321,8 +4591,8 @@ Future<void> _showSupport(BuildContext context, bool isRussian) async {
     context: context,
     builder: (dialogContext) => AlertDialog(
       title: Text(isRussian ? 'Поддержать разработку' : 'Support development'),
-      content: SizedBox(
-        width: 420,
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -4400,11 +4670,16 @@ Future<void> _editSchedule(
   WorkTime start = data.schedule.start;
   WorkTime end = data.schedule.end;
   final days = {...data.schedule.weekdays};
+  final strings = Strings(data.settings.language);
+  final isRu = strings.isRu;
+  final dayLabels = isRu
+      ? ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
+      : ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
   final result = await showDialog<Schedule>(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, setState) => AlertDialog(
-        title: const Text('График'),
+        title: Text(strings.scheduleTitle),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -4415,57 +4690,46 @@ Future<void> _editSchedule(
                     .map(
                       (item) => DropdownMenuItem(
                         value: item,
-                        child: Text(_scheduleName(item, true)),
+                        child: Text(_scheduleName(item, isRu)),
                       ),
                     )
                     .toList(),
                 onChanged: (value) => setState(() => type = value!),
               ),
               const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: _TimeTile(
-                      label: 'Начало',
-                      value: start.format(),
-                      onTap: () async {
-                        final value = await showTimePicker(
-                          context: context,
-                          initialTime: TimeOfDay(
-                            hour: start.hour,
-                            minute: start.minute,
-                          ),
-                        );
-                        if (value != null) {
-                          setState(
-                            () => start = WorkTime(value.hour, value.minute),
-                          );
-                        }
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _TimeTile(
-                      label: 'Конец',
-                      value: end.format(),
-                      onTap: () async {
-                        final value = await showTimePicker(
-                          context: context,
-                          initialTime: TimeOfDay(
-                            hour: end.hour,
-                            minute: end.minute,
-                          ),
-                        );
-                        if (value != null) {
-                          setState(
-                            () => end = WorkTime(value.hour, value.minute),
-                          );
-                        }
-                      },
-                    ),
-                  ),
-                ],
+              _AdaptiveTimeFields(
+                start: _TimeTile(
+                  label: strings.startLabel,
+                  value: start.format(),
+                  onTap: () async {
+                    final value = await showTimePicker(
+                      context: context,
+                      initialTime: TimeOfDay(
+                        hour: start.hour,
+                        minute: start.minute,
+                      ),
+                    );
+                    if (value != null) {
+                      setState(() => start = WorkTime(value.hour, value.minute));
+                    }
+                  },
+                ),
+                end: _TimeTile(
+                  label: strings.endLabel,
+                  value: end.format(),
+                  onTap: () async {
+                    final value = await showTimePicker(
+                      context: context,
+                      initialTime: TimeOfDay(
+                        hour: end.hour,
+                        minute: end.minute,
+                      ),
+                    );
+                    if (value != null) {
+                      setState(() => end = WorkTime(value.hour, value.minute));
+                    }
+                  },
+                ),
               ),
               if (type == ScheduleType.weekdays)
                 Padding(
@@ -4475,9 +4739,7 @@ Future<void> _editSchedule(
                     children: List.generate(7, (index) {
                       final day = index + 1;
                       return FilterChip(
-                        label: Text(
-                          ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'][index],
-                        ),
+                        label: Text(dayLabels[index]),
                         selected: days.contains(day),
                         onSelected: (value) => setState(
                           () => value ? days.add(day) : days.remove(day),
@@ -4492,7 +4754,7 @@ Future<void> _editSchedule(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Отмена'),
+            child: Text(strings.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(
@@ -4504,7 +4766,7 @@ Future<void> _editSchedule(
                 weekdays: days,
               ),
             ),
-            child: const Text('Сохранить'),
+            child: Text(strings.save),
           ),
         ],
       ),
@@ -4690,12 +4952,13 @@ Future<void> _editPayment(
                 TextField(
                   controller: advancePercent,
                   keyboardType: TextInputType.number,
+                  onChanged: (_) => setDialogState(() {}),
                   decoration: InputDecoration(
                     labelText: strings.isRu ? 'Аванс от заработка' : 'Advance share',
                     suffixText: '%',
                     helperText: strings.isRu
-                        ? 'Зарплата автоматически: ${100 - (int.tryParse(advancePercent.text.trim()) ?? data.payment.advancePercent)}%'
-                        : 'Salary remainder: ${100 - (int.tryParse(advancePercent.text.trim()) ?? data.payment.advancePercent)}%',
+                        ? 'Зарплата автоматически: ${(100 - (int.tryParse(advancePercent.text.trim()) ?? data.payment.advancePercent).clamp(0, 100))}%'
+                        : 'Salary remainder: ${(100 - (int.tryParse(advancePercent.text.trim()) ?? data.payment.advancePercent).clamp(0, 100))}%',
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -4833,10 +5096,14 @@ Future<void> _manageColleagues(
       child: Consumer(
         builder: (context, ref, _) {
           final latest = ref.watch(appControllerProvider).requireValue;
+          final strings = Strings(latest.settings.language);
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('Коллеги', style: Theme.of(context).textTheme.titleLarge),
+              Text(
+                strings.colleaguesTitle,
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
               const SizedBox(height: 12),
               Flexible(
                 child: ListView(
@@ -4861,8 +5128,8 @@ Future<void> _manageColleagues(
                   Expanded(
                     child: TextField(
                       controller: text,
-                      decoration: const InputDecoration(
-                        hintText: 'Имя коллеги',
+                      decoration: InputDecoration(
+                        hintText: strings.colleagueNameHint,
                       ),
                     ),
                   ),
@@ -5023,6 +5290,14 @@ Future<void> _import(
       );
     }
   }
+}
+
+double _computeWorkedHours(DateTime start, DateTime end) {
+  final effectiveEnd = end.isBefore(start)
+      ? end.add(const Duration(days: 1))
+      : end;
+  final minutes = effectiveEnd.difference(start).inMinutes;
+  return minutes <= 0 ? 0.0 : minutes / 60.0;
 }
 
 bool _sameDay(DateTime left, DateTime right) =>

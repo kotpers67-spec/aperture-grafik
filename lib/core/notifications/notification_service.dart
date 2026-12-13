@@ -2,6 +2,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../domain/finance_service.dart';
 import '../../domain/models.dart';
 import '../../domain/schedule_service.dart';
 
@@ -41,6 +42,11 @@ class NotificationService {
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
   final ScheduleService _schedule = const ScheduleService();
+  static const FinanceService _finance = FinanceService();
+
+  bool _initialized = false;
+  Future<void> _scheduleTail = Future<void>.value();
+  int _scheduleGeneration = 0;
 
   static bool shouldRescheduleForStateChange(AppState previous, AppState next) {
     final a = previous.settings;
@@ -99,31 +105,84 @@ class NotificationService {
     return false;
   }
 
-  Future<void> initialize() async {
-    tz.initializeTimeZones();
-    tz.setLocalLocation(tz.getLocation('Europe/Moscow'));
-    await _plugin.initialize(
-      const InitializationSettings(
-        android: AndroidInitializationSettings('@mipmap/ic_launcher'),
-      ),
-    );
-    final android = _plugin
-        .resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin
-        >();
-    await android?.requestNotificationsPermission();
+  static tz.Location _resolveDeviceLocation() {
+    final now = DateTime.now();
+    final tzName = now.timeZoneName;
+    if (tz.timeZoneDatabase.locations.containsKey(tzName)) {
+      return tz.getLocation(tzName);
+    }
+    final offsetMs = now.timeZoneOffset.inMilliseconds;
+    for (final entry in tz.timeZoneDatabase.locations.entries) {
+      final candidate = tz.TZDateTime.from(now.toUtc(), entry.value);
+      if (candidate.timeZoneOffset.inMilliseconds == offsetMs) {
+        return entry.value;
+      }
+    }
+    return tz.getLocation('Europe/Moscow');
   }
 
-  Future<void> scheduleAll(AppState state) async {
-    await scheduleNextEndReminder(state);
-    await schedulePayoutReminders(state);
+  Future<void> initialize() async {
+    try {
+      tz.initializeTimeZones();
+      tz.setLocalLocation(_resolveDeviceLocation());
+      await _plugin.initialize(
+        const InitializationSettings(
+          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+        ),
+      );
+      final android = _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
+      await android?.requestNotificationsPermission();
+      _initialized = true;
+    } catch (_) {
+      _initialized = false;
+    }
+  }
+
+  Future<void> scheduleAll(AppState state) {
+    final generation = ++_scheduleGeneration;
+    final op = _scheduleTail.then((_) async {
+      if (!_initialized || generation != _scheduleGeneration) return;
+      await scheduleNextEndReminder(state, generation: generation);
+      if (generation != _scheduleGeneration) return;
+      await schedulePayoutReminders(state, generation: generation);
+    });
+    _scheduleTail = op.catchError((Object _) {});
+    return op;
+  }
+
+  Future<void> _safeZonedSchedule(
+    int id,
+    String title,
+    String body,
+    tz.TZDateTime scheduledDate,
+    NotificationDetails details,
+  ) async {
+    try {
+      await _plugin.zonedSchedule(
+        id,
+        title,
+        body,
+        scheduledDate,
+        details,
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      );
+    } catch (_) {
+      // Ignore scheduling failures on restricted devices or missing permissions.
+    }
   }
 
   /// Schedules the end notification and 30-minute reminders for the next two
   /// days. Saving a shift updates [AppState], which cancels the batch; opening
   /// the app with an unfinished shift refreshes the two-day reminder window.
-  Future<void> scheduleNextEndReminder(AppState state) async {
+  Future<void> scheduleNextEndReminder(
+    AppState state, {
+    int? generation,
+  }) async {
     await _cancelShiftReminders();
+    if (generation != null && generation != _scheduleGeneration) return;
     if (!state.settings.notificationsEnabled) return;
 
     final now = DateTime.now();
@@ -132,7 +191,7 @@ class NotificationService {
 
     final isRussian = state.settings.language == AppLanguage.russian;
     if (target.isAfter(now)) {
-      await _plugin.zonedSchedule(
+      await _safeZonedSchedule(
         _endNotificationId,
         isRussian ? 'Смена закончилась' : 'Shift has ended',
         isRussian
@@ -140,7 +199,6 @@ class NotificationService {
             : 'Add colleagues, revenue, and an optional comment.',
         tz.TZDateTime.from(target, tz.local),
         _notificationDetails,
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       );
     }
 
@@ -148,7 +206,8 @@ class NotificationService {
         ? target.add(const Duration(minutes: 30))
         : nextHalfHourAfter(now);
     for (var index = 0; index < _repeatReminderCount; index++) {
-      await _plugin.zonedSchedule(
+      if (generation != null && generation != _scheduleGeneration) return;
+      await _safeZonedSchedule(
         _firstRepeatNotificationId + index,
         isRussian ? 'Заполните данные о смене' : 'Complete shift details',
         isRussian
@@ -159,7 +218,6 @@ class NotificationService {
           tz.local,
         ),
         _notificationDetails,
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       );
     }
   }
@@ -167,8 +225,12 @@ class NotificationService {
   /// Schedules advance and salary payout notifications for upcoming months.
   /// Fires at 18:00 the day before, 10:00 on the payout day, and subsequent days
   /// at 10:00 until the user records the payout in the app.
-  Future<void> schedulePayoutReminders(AppState state) async {
+  Future<void> schedulePayoutReminders(
+    AppState state, {
+    int? generation,
+  }) async {
     await _cancelPayoutReminders();
+    if (generation != null && generation != _scheduleGeneration) return;
     if (!state.settings.notificationsEnabled ||
         !state.settings.payoutNotificationsEnabled) {
       return;
@@ -176,20 +238,24 @@ class NotificationService {
 
     final now = DateTime.now();
     final isRussian = state.settings.language == AppLanguage.russian;
-    final events = computeUpcomingPayoutEvents(state, now, count: 24);
+    final events = computeUpcomingPayoutEvents(
+      state,
+      now,
+      count: _maxPayoutReminderCount,
+    );
 
     for (var i = 0; i < events.length && i < _maxPayoutReminderCount; i++) {
+      if (generation != null && generation != _scheduleGeneration) return;
       final event = events[i];
       final title = _eventTitle(event, isRussian);
       final body = _eventBody(event, isRussian, i);
 
-      await _plugin.zonedSchedule(
+      await _safeZonedSchedule(
         _firstPayoutNotificationId + i,
         title,
         body,
         tz.TZDateTime.from(event.triggerTime, tz.local),
         _payoutNotificationDetails,
-        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       );
     }
   }
@@ -200,9 +266,24 @@ class NotificationService {
     int year,
     int month,
   ) {
-    return state.payouts.any(
-      (p) => p.kind == kind && p.date.year == year && p.date.month == month,
-    );
+    final advanceDay = state.payment.advanceDay;
+    final salaryDay = state.payment.salaryDay;
+    final isLateMonthAdvance = advanceDay > salaryDay;
+    return state.payouts.any((p) {
+      if (p.kind != kind) return false;
+      final accrual = kind == PayoutKind.advance
+          ? _finance.advanceAccrualMonth(
+              p.date,
+              advanceDay: advanceDay,
+              salaryDay: salaryDay,
+            )
+          : DateTime(
+              p.date.year,
+              p.date.month - (isLateMonthAdvance ? 1 : 0),
+              1,
+            );
+      return accrual.year == year && accrual.month == month;
+    });
   }
 
   static List<PayoutNotificationEvent> computeUpcomingPayoutEvents(

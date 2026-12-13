@@ -10,6 +10,15 @@ class PayoutStatus {
     required this.estimatedNextPayoutMinor,
     required this.workedHoursInPeriod,
     required this.estimatedNextPayoutHours,
+    this.periodStart,
+    this.periodEnd,
+    this.periodMonth,
+    this.isOverdue = false,
+    this.unrecordedPayoutKind,
+    this.unrecordedPayoutAmountMinor = 0,
+    this.unrecordedPayoutDate,
+    this.unrecordedPayoutMonth,
+    this.unrecordedPayoutHours = 0.0,
   });
 
   final PayoutKind nextKind;
@@ -24,6 +33,22 @@ class PayoutStatus {
 
   /// Часы, за которые рассчитана следующая выплата (аванс / зарплата).
   final double estimatedNextPayoutHours;
+
+  /// Начало, конец и месяц расчётного периода для следующей выплаты.
+  final DateTime? periodStart;
+  final DateTime? periodEnd;
+  final DateTime? periodMonth;
+
+  /// Плановая дата следующей выплаты уже прошла.
+  final bool isOverdue;
+
+  /// Невнесённая выплата (аванс или зарплата), которую нужно показать
+  /// рядом с основной суммой, пока пользователь не зафиксирует её.
+  final PayoutKind? unrecordedPayoutKind;
+  final int unrecordedPayoutAmountMinor;
+  final DateTime? unrecordedPayoutDate;
+  final DateTime? unrecordedPayoutMonth;
+  final double unrecordedPayoutHours;
 }
 
 class FinanceService {
@@ -43,7 +68,9 @@ class FinanceService {
     if (manualEarningsMinor != null) {
       return manualEarningsMinor;
     }
-    final hours = workedHours ?? 0.0;
+    final rawHours = workedHours ?? 0.0;
+    final hours = rawHours < 0 ? 0.0 : rawHours;
+    final effectiveRevenueMinor = revenueMinor < 0 ? 0 : revenueMinor;
     final int effectiveHourlyRate =
         customHourlyRateMinor ?? payment.hourlyRateMinor;
     final int effectiveDailyRate =
@@ -58,12 +85,7 @@ class FinanceService {
         baseRate = effectiveDailyRate + (hours * effectiveHourlyRate).round();
         break;
       case SalaryCalculationMode.daily:
-        if (payment.advanceMode == AdvanceCalculationMode.hourly &&
-            effectiveHourlyRate > 0) {
-          baseRate = (hours * effectiveHourlyRate).round();
-        } else {
-          baseRate = effectiveDailyRate;
-        }
+        baseRate = effectiveDailyRate;
         break;
     }
 
@@ -72,7 +94,7 @@ class FinanceService {
     }
 
     final percent = customRevenuePercent ?? payment.revenuePercent;
-    return baseRate + (revenueMinor * percent / 100).round();
+    return baseRate + (effectiveRevenueMinor * percent / 100).round();
   }
 
   DateTime _resolveDate(int year, int month, int targetDay) {
@@ -116,13 +138,19 @@ class FinanceService {
     }
     candidates.sort((a, b) => a.date.compareTo(b.date));
 
-    // Первая выплата >= сегодня
+    // Первая выплата >= сегодня, ещё не закрытая записью за тот же расчётный месяц
     final upcoming = candidates.firstWhere(
-      (c) =>
-          !c.date.isBefore(today) &&
-          !state.payouts.any(
-            (p) => p.kind == c.kind && _sameDay(p.date, c.date),
-          ),
+      (c) {
+        if (c.date.isBefore(today)) return false;
+        final candidateMonth = _candidateAccrualMonth(c.date, c.kind, payment);
+        return !state.payouts.any((p) {
+          if (p.kind != c.kind) return false;
+          if (_sameDay(p.date, c.date)) return true;
+          final payoutMonth = _candidateAccrualMonth(p.date, p.kind, payment);
+          return payoutMonth.year == candidateMonth.year &&
+              payoutMonth.month == candidateMonth.month;
+        });
+      },
       orElse: () => (
         date: _resolveDate(today.year, today.month + 1, payment.salaryDay),
         kind: PayoutKind.salary,
@@ -131,13 +159,22 @@ class FinanceService {
 
     final nextKind = upcoming.kind;
     final nextDate = upcoming.date;
+    final isOverdue = nextDate.isBefore(today);
     final daysLeft = _sameDay(nextDate, today)
         ? 0
         : _calendarDaysBetween(today, nextDate);
 
-    // Последняя зафиксированная выплата
+    // Последняя зафиксированная выплата (с детерминированным tie-breaker)
     final sortedPayouts = [...state.payouts]
-      ..sort((a, b) => b.date.compareTo(a.date));
+      ..sort((a, b) {
+        final byDate = b.date.compareTo(a.date);
+        if (byDate != 0) return byDate;
+        final byUpdated = b.updatedAt.compareTo(a.updatedAt);
+        if (byUpdated != 0) return byUpdated;
+        final byAmount = b.amountMinor.compareTo(a.amountMinor);
+        if (byAmount != 0) return byAmount;
+        return b.id.compareTo(a.id);
+      });
     final lastPayout = sortedPayouts.isEmpty ? null : sortedPayouts.first;
 
     // Смены с момента последней выплаты
@@ -149,15 +186,11 @@ class FinanceService {
         lastPayout.date.day,
       );
     } else {
-      baselineDate = DateTime(
-        today.year,
-        today.month,
-        1,
-      ).subtract(const Duration(days: 1));
+      baselineDate = DateTime(today.year, today.month, 1);
     }
 
     final shiftsSince = state.shifts.where((s) {
-      final d = DateTime(s.date.year, s.date.month, s.date.day);
+      final d = _day(s.date);
       // A payout recorded for the same day must not discard that day's shift.
       return !d.isBefore(baselineDate);
     }).toList();
@@ -168,39 +201,41 @@ class FinanceService {
     );
     final workedHoursInPeriod = _totalHours(shiftsSince);
 
-    // Аванс 30-го относится к текущему календарному месяцу. Если его внесли
+    // Аванс относится к календарному месяцу начисления. Если его внесли
     // с задержкой в первые дни следующего месяца, привязываем его к прошлому.
+    final isLateMonthAdvance = payment.advanceDay > payment.salaryDay;
     final advanceMonth = advanceAccrualMonth(
       nextDate,
       advanceDay: payment.advanceDay,
       salaryDay: payment.salaryDay,
     );
     final advanceMonthShifts = state.shifts.where((shift) {
-      final d = shift.date;
+      final d = _day(shift.date);
       return d.year == advanceMonth.year &&
           d.month == advanceMonth.month &&
-          !_day(d).isAfter(today) &&
-          !_day(d).isAfter(nextDate);
+          !d.isAfter(today) &&
+          !d.isAfter(nextDate);
     }).toList();
 
-    // Зарплата 15-го закрывает предыдущий месяц за вычетом реально внесённых
-    // авансов и добавляет смены текущего месяца, уже отработанные к этой дате.
-    final isLateMonthAdvance = payment.advanceDay > payment.salaryDay;
+    // Зарплата закрывает строго свой расчётный месяц за вычетом реально
+    // внесённых авансов этого месяца (без смен следующего месяца).
     final salaryMonth = DateTime(
       nextDate.year,
       nextDate.month - (isLateMonthAdvance ? 1 : 0),
       1,
     );
-    final previousMonthShifts = state.shifts.where(
-      (shift) =>
-          shift.date.year == salaryMonth.year &&
-          shift.date.month == salaryMonth.month,
-    );
-    final previousMonthEarnings = previousMonthShifts.fold<int>(
+    final salaryMonthShifts = state.shifts.where((shift) {
+      final d = _day(shift.date);
+      return d.year == salaryMonth.year &&
+          d.month == salaryMonth.month &&
+          !d.isAfter(today);
+    }).toList();
+    final salaryMonthEarnings = salaryMonthShifts.fold<int>(
       0,
       (sum, shift) => sum + shift.earningsMinor,
     );
-    final advancesInPreviousMonth = state.payouts
+    final salaryMonthHours = _totalHours(salaryMonthShifts);
+    final advancesInSalaryMonth = state.payouts
         .where((payout) {
           if (payout.kind != PayoutKind.advance) return false;
           final accrual = advanceAccrualMonth(
@@ -212,69 +247,137 @@ class FinanceService {
               accrual.month == salaryMonth.month;
         })
         .fold<int>(0, (sum, payout) => sum + payout.amountMinor);
-    final currentMonthShifts = state.shifts.where((shift) {
-      final d = _day(shift.date);
-      return d.year == nextDate.year &&
-          d.month == nextDate.month &&
-          !d.isAfter(today) &&
-          !d.isAfter(nextDate);
-    }).toList();
-    final currentMonthEarnings = currentMonthShifts.fold<int>(
-      0,
-      (sum, shift) => sum + shift.earningsMinor,
-    );
-    final salaryRemaining = previousMonthEarnings - advancesInPreviousMonth;
+    final salaryRemaining = salaryMonthEarnings - advancesInSalaryMonth;
+
+    final periodMonth = nextKind == PayoutKind.advance
+        ? advanceMonth
+        : salaryMonth;
+    final periodStart = DateTime(periodMonth.year, periodMonth.month, 1);
+    final periodEnd = DateTime(periodMonth.year, periodMonth.month + 1, 0);
 
     int estimatedNextPayoutMinor;
     double estimatedNextPayoutHours;
+    PayoutKind? unrecordedPayoutKind;
+    int unrecordedPayoutAmountMinor = 0;
+    DateTime? unrecordedPayoutDate;
+    DateTime? unrecordedPayoutMonth;
+    double unrecordedPayoutHours = 0.0;
 
     if (nextKind == PayoutKind.advance) {
-      switch (payment.advanceMode) {
-        case AdvanceCalculationMode.percent:
-          final monthEarnings = advanceMonthShifts.fold<int>(
-            0,
-            (sum, shift) => sum + shift.earningsMinor,
-          );
-          final advanceShare = payment.advancePercent / 100;
-          estimatedNextPayoutMinor = (monthEarnings * advanceShare).round();
-          estimatedNextPayoutHours =
-              _totalHours(advanceMonthShifts) * advanceShare;
-          break;
+      final advanceCalc = _calculateAdvanceForShifts(
+        shifts: advanceMonthShifts,
+        payment: payment,
+      );
+      estimatedNextPayoutMinor = advanceCalc.amountMinor;
+      estimatedNextPayoutHours = advanceCalc.hours;
 
-        case AdvanceCalculationMode.shiftsWorked:
-        case AdvanceCalculationMode.hourly:
-          final shiftsInPeriod = advanceMonthShifts.where((s) {
-            return s.date.day <= payment.advanceDay;
-          }).toList();
-          estimatedNextPayoutMinor = shiftsInPeriod.fold<int>(
-            0,
-            (sum, shift) => sum + shift.earningsMinor,
-          );
-          estimatedNextPayoutHours = _totalHours(shiftsInPeriod);
-          break;
+      // Если зарплата за предыдущий месяц ещё не внесена и её плановая дата прошла
+      final prevMonth = DateTime(advanceMonth.year, advanceMonth.month - 1, 1);
+      final resolvedPrevSalaryDate = isLateMonthAdvance
+          ? _resolveDate(
+              advanceMonth.year,
+              advanceMonth.month,
+              payment.salaryDay,
+            )
+          : _resolveDate(prevMonth.year, prevMonth.month, payment.salaryDay);
+      final hasRecordedSalaryForPrevMonth = state.payouts.any((payout) {
+        if (payout.kind != PayoutKind.salary) return false;
+        final accrual = _candidateAccrualMonth(
+          payout.date,
+          PayoutKind.salary,
+          payment,
+        );
+        return accrual.year == prevMonth.year &&
+            accrual.month == prevMonth.month;
+      });
 
-        case AdvanceCalculationMode.fixedAmount:
-          estimatedNextPayoutMinor = payment.fixedAdvanceMinor;
-          final totalEarnings = advanceMonthShifts.fold<int>(
-            0,
-            (sum, shift) => sum + shift.earningsMinor,
-          );
-          final ratio = totalEarnings > 0
-              ? (payment.fixedAdvanceMinor / totalEarnings).clamp(0.0, 1.0)
-              : 0.5;
-          estimatedNextPayoutHours = _totalHours(advanceMonthShifts) * ratio;
-          break;
+      if (!hasRecordedSalaryForPrevMonth &&
+          !resolvedPrevSalaryDate.isAfter(today)) {
+        final prevMonthShifts = state.shifts.where((shift) {
+          final d = _day(shift.date);
+          return d.year == prevMonth.year &&
+              d.month == prevMonth.month &&
+              !d.isAfter(today);
+        }).toList();
+        final prevMonthEarnings = prevMonthShifts.fold<int>(
+          0,
+          (sum, shift) => sum + shift.earningsMinor,
+        );
+        final prevMonthAdvances = state.payouts
+            .where((payout) {
+              if (payout.kind != PayoutKind.advance) return false;
+              final accrual = advanceAccrualMonth(
+                payout.date,
+                advanceDay: payment.advanceDay,
+                salaryDay: payment.salaryDay,
+              );
+              return accrual.year == prevMonth.year &&
+                  accrual.month == prevMonth.month;
+            })
+            .fold<int>(0, (sum, payout) => sum + payout.amountMinor);
+        final prevMonthSalaryRemaining = prevMonthEarnings - prevMonthAdvances;
+        if (prevMonthSalaryRemaining > 0) {
+          final prevTotalHours = _totalHours(prevMonthShifts);
+          final prevPaidRatio = prevMonthEarnings > 0
+              ? (prevMonthAdvances / prevMonthEarnings).clamp(0.0, 1.0)
+              : 0.0;
+          unrecordedPayoutKind = PayoutKind.salary;
+          unrecordedPayoutAmountMinor = prevMonthSalaryRemaining;
+          unrecordedPayoutDate = resolvedPrevSalaryDate;
+          unrecordedPayoutMonth = prevMonth;
+          unrecordedPayoutHours = (prevTotalHours * (1.0 - prevPaidRatio))
+              .clamp(0.0, prevTotalHours);
+        }
       }
     } else {
-      if (isLateMonthAdvance) {
-        estimatedNextPayoutMinor =
-            (salaryRemaining > 0 ? salaryRemaining : 0) + currentMonthEarnings;
-        estimatedNextPayoutHours =
-            _totalHours(previousMonthShifts.toList()) +
-            _totalHours(currentMonthShifts);
+      final hasRecordedAdvanceForMonth = state.payouts.any((payout) {
+        if (payout.kind != PayoutKind.advance) return false;
+        final accrual = advanceAccrualMonth(
+          payout.date,
+          advanceDay: payment.advanceDay,
+          salaryDay: payment.salaryDay,
+        );
+        return accrual.year == salaryMonth.year &&
+            accrual.month == salaryMonth.month;
+      });
+      final resolvedAdvanceDate = _resolveDate(
+        salaryMonth.year,
+        salaryMonth.month,
+        payment.advanceDay,
+      );
+      final clampedSalaryRemaining = salaryRemaining > 0 ? salaryRemaining : 0;
+
+      if (!hasRecordedAdvanceForMonth && !resolvedAdvanceDate.isAfter(today)) {
+        final expectedAdvance = _calculateAdvanceForShifts(
+          shifts: salaryMonthShifts,
+          payment: payment,
+        );
+        if (expectedAdvance.amountMinor > 0) {
+          unrecordedPayoutKind = PayoutKind.advance;
+          unrecordedPayoutAmountMinor = expectedAdvance.amountMinor;
+          unrecordedPayoutDate = resolvedAdvanceDate;
+          unrecordedPayoutMonth = salaryMonth;
+          unrecordedPayoutHours = expectedAdvance.hours;
+          estimatedNextPayoutMinor =
+              (clampedSalaryRemaining - expectedAdvance.amountMinor).clamp(
+                0,
+                clampedSalaryRemaining,
+              );
+          estimatedNextPayoutHours = (salaryMonthHours - expectedAdvance.hours)
+              .clamp(0.0, salaryMonthHours);
+        } else {
+          estimatedNextPayoutMinor = clampedSalaryRemaining;
+          estimatedNextPayoutHours = salaryMonthHours;
+        }
       } else {
-        estimatedNextPayoutMinor = salaryRemaining > 0 ? salaryRemaining : 0;
-        estimatedNextPayoutHours = _totalHours(previousMonthShifts.toList());
+        estimatedNextPayoutMinor = clampedSalaryRemaining;
+        final paidRatio = salaryMonthEarnings > 0
+            ? (advancesInSalaryMonth / salaryMonthEarnings).clamp(0.0, 1.0)
+            : 0.0;
+        estimatedNextPayoutHours = (salaryMonthHours * (1.0 - paidRatio)).clamp(
+          0.0,
+          salaryMonthHours,
+        );
       }
     }
 
@@ -287,7 +390,80 @@ class FinanceService {
       estimatedNextPayoutMinor: estimatedNextPayoutMinor,
       workedHoursInPeriod: workedHoursInPeriod,
       estimatedNextPayoutHours: estimatedNextPayoutHours,
+      periodStart: periodStart,
+      periodEnd: periodEnd,
+      periodMonth: periodMonth,
+      isOverdue: isOverdue,
+      unrecordedPayoutKind: unrecordedPayoutKind,
+      unrecordedPayoutAmountMinor: unrecordedPayoutAmountMinor,
+      unrecordedPayoutDate: unrecordedPayoutDate,
+      unrecordedPayoutMonth: unrecordedPayoutMonth,
+      unrecordedPayoutHours: unrecordedPayoutHours,
     );
+  }
+
+  ({int amountMinor, double hours}) _calculateAdvanceForShifts({
+    required List<Shift> shifts,
+    required PaymentSettings payment,
+  }) {
+    switch (payment.advanceMode) {
+      case AdvanceCalculationMode.percent:
+        final monthEarnings = shifts.fold<int>(
+          0,
+          (sum, shift) => sum + shift.earningsMinor,
+        );
+        final advanceShare = payment.advancePercent.clamp(0, 100) / 100.0;
+        return (
+          amountMinor: (monthEarnings * advanceShare).round(),
+          hours: _totalHours(shifts) * advanceShare,
+        );
+
+      case AdvanceCalculationMode.shiftsWorked:
+      case AdvanceCalculationMode.hourly:
+        final shiftsInPeriod = shifts.where((s) {
+          return s.date.day <= payment.advanceDay;
+        }).toList();
+        return (
+          amountMinor: shiftsInPeriod.fold<int>(
+            0,
+            (sum, shift) => sum + shift.earningsMinor,
+          ),
+          hours: _totalHours(shiftsInPeriod),
+        );
+
+      case AdvanceCalculationMode.fixedAmount:
+        final totalEarnings = shifts.fold<int>(
+          0,
+          (sum, shift) => sum + shift.earningsMinor,
+        );
+        final ratio = totalEarnings > 0
+            ? (payment.fixedAdvanceMinor / totalEarnings).clamp(0.0, 1.0)
+            : 0.0;
+        return (
+          amountMinor: payment.fixedAdvanceMinor,
+          hours: _totalHours(shifts) * ratio,
+        );
+    }
+  }
+
+  DateTime _candidateAccrualMonth(
+    DateTime date,
+    PayoutKind kind,
+    PaymentSettings payment,
+  ) {
+    final d = _day(date);
+    if (kind == PayoutKind.advance) {
+      return advanceAccrualMonth(
+        d,
+        advanceDay: payment.advanceDay,
+        salaryDay: payment.salaryDay,
+      );
+    }
+    final isLateMonthAdvance = payment.advanceDay > payment.salaryDay;
+    if (isLateMonthAdvance) {
+      return DateTime(d.year, d.month - 1, 1);
+    }
+    return DateTime(d.year, d.month, 1);
   }
 
   DateTime _day(DateTime value) => DateTime(value.year, value.month, value.day);

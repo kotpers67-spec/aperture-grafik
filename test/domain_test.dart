@@ -146,6 +146,7 @@ void main() {
       advanceDay: 15,
       salaryDay: 30,
       advanceMode: AdvanceCalculationMode.hourly,
+      salaryMode: SalaryCalculationMode.hourly,
       hourlyRateMinor: 30000, // 300 RUB/h
       trackRevenue: false,
     );
@@ -585,8 +586,12 @@ void main() {
           now: DateTime(2026, 10, 5),
         );
         expect(salaryStatus.nextKind, PayoutKind.salary);
-        // September remaining 70% (1,300,000 - 390,000) + Oct 1-15 shifts.
-        expect(salaryStatus.estimatedNextPayoutMinor, 1170000);
+        expect(salaryStatus.periodMonth, DateTime(2026, 9, 1));
+        expect(salaryStatus.unrecordedPayoutKind, isNull);
+        // Strictly September remaining 70% (1,300,000 - 390,000), without Oct shifts.
+        expect(salaryStatus.estimatedNextPayoutMinor, 910000);
+        // 10 shifts * 12h = 120h; 30% paid as advance -> 84h remaining.
+        expect(salaryStatus.estimatedNextPayoutHours, closeTo(84.0, 0.001));
 
         final advanceStatus = finance.calculatePayoutStatus(
           state: state.copyWith(
@@ -597,15 +602,270 @@ void main() {
               salaryDay: 15,
               advancePercent: 40,
             ),
-            payouts: [advance.copyWith(date: DateTime(2026, 9, 30))],
+            payouts: [
+              advance.copyWith(date: DateTime(2026, 9, 30)),
+              Payout(
+                id: 'september-salary',
+                date: DateTime(2026, 10, 15),
+                kind: PayoutKind.salary,
+                amountMinor: 910000,
+                comment: '',
+                createdAt: DateTime(2026, 10, 15),
+                updatedAt: DateTime(2026, 10, 15),
+              ),
+            ],
           ),
           now: DateTime(2026, 10, 20),
         );
         expect(advanceStatus.nextKind, PayoutKind.advance);
+        expect(advanceStatus.unrecordedPayoutKind, isNull);
         // 40% of the three October shifts completed by Oct 20, excluding Oct 25.
         expect(advanceStatus.estimatedNextPayoutMinor, 156000);
       },
     );
+
+    test(
+      'unrecorded advance stays visible alongside salary without next-month leakage',
+      () {
+        final shifts = <Shift>[
+          for (var day = 1; day <= 10; day++)
+            _shiftWithEarnings(DateTime(2026, 10, day), 130000),
+          // November shift must NOT leak into October's salary.
+          _shiftWithEarnings(DateTime(2026, 11, 1), 200000),
+        ];
+        final state = AppState.initial().copyWith(
+          payment: const PaymentSettings(
+            dailyRateMinor: 130000,
+            revenuePercent: 0,
+            advanceDay: 30,
+            salaryDay: 15,
+            advancePercent: 30,
+          ),
+          shifts: shifts,
+          payouts: const [],
+        );
+
+        final status = finance.calculatePayoutStatus(
+          state: state,
+          now: DateTime(2026, 11, 1),
+        );
+
+        expect(status.nextKind, PayoutKind.salary);
+        expect(status.nextDate, DateTime(2026, 11, 15));
+        expect(status.periodMonth, DateTime(2026, 10, 1));
+        expect(status.unrecordedPayoutKind, PayoutKind.advance);
+        expect(status.unrecordedPayoutDate, DateTime(2026, 10, 30));
+        expect(status.unrecordedPayoutMonth, DateTime(2026, 10, 1));
+        expect(status.unrecordedPayoutAmountMinor, 390000); // 30% of 1,300,000
+        expect(status.estimatedNextPayoutMinor, 910000); // 70% of 1,300,000
+        expect(
+          status.estimatedNextPayoutMinor + status.unrecordedPayoutAmountMinor,
+          1300000,
+        );
+        expect(status.unrecordedPayoutHours, closeTo(36.0, 0.001));
+        expect(status.estimatedNextPayoutHours, closeTo(84.0, 0.001));
+
+        // Recording the October advance clears the unrecorded banner.
+        final afterAdvance = finance.calculatePayoutStatus(
+          state: state.copyWith(
+            payouts: [
+              Payout(
+                id: 'oct-adv',
+                date: DateTime(2026, 11, 1),
+                kind: PayoutKind.advance,
+                amountMinor: 390000,
+                comment: '',
+                createdAt: DateTime(2026, 11, 1),
+                updatedAt: DateTime(2026, 11, 1),
+              ),
+            ],
+          ),
+          now: DateTime(2026, 11, 1),
+        );
+        expect(afterAdvance.unrecordedPayoutKind, isNull);
+        expect(afterAdvance.estimatedNextPayoutMinor, 910000);
+      },
+    );
+
+    test(
+      'unrecorded previous salary is surfaced alongside upcoming advance',
+      () {
+        final shifts = <Shift>[
+          for (var day = 1; day <= 10; day++)
+            _shiftWithEarnings(DateTime(2026, 9, day), 130000),
+          _shiftWithEarnings(DateTime(2026, 10, 16), 130000),
+          _shiftWithEarnings(DateTime(2026, 10, 18), 130000),
+        ];
+        final sepAdvance = Payout(
+          id: 'sep-adv',
+          date: DateTime(2026, 9, 30),
+          kind: PayoutKind.advance,
+          amountMinor: 390000,
+          comment: '',
+          createdAt: DateTime(2026, 9, 30),
+          updatedAt: DateTime(2026, 9, 30),
+        );
+        final state = AppState.initial().copyWith(
+          payment: const PaymentSettings(
+            dailyRateMinor: 130000,
+            revenuePercent: 0,
+            advanceDay: 30,
+            salaryDay: 15,
+            advancePercent: 30,
+          ),
+          shifts: shifts,
+          payouts: [sepAdvance],
+        );
+
+        final status = finance.calculatePayoutStatus(
+          state: state,
+          now: DateTime(2026, 10, 20),
+        );
+
+        expect(status.nextKind, PayoutKind.advance);
+        expect(status.nextDate, DateTime(2026, 10, 30));
+        expect(status.unrecordedPayoutKind, PayoutKind.salary);
+        expect(status.unrecordedPayoutDate, DateTime(2026, 10, 15));
+        expect(status.unrecordedPayoutMonth, DateTime(2026, 9, 1));
+        expect(status.unrecordedPayoutAmountMinor, 910000);
+        expect(status.estimatedNextPayoutMinor, 78000); // 30% of 260,000
+      },
+    );
+
+    test('handles Dec->Jan year rollover for late-month advance cycle', () {
+      final shifts = <Shift>[
+        _shiftWithEarnings(DateTime(2026, 12, 5), 500000),
+        _shiftWithEarnings(DateTime(2026, 12, 20), 500000),
+        _shiftWithEarnings(DateTime(2027, 1, 2), 400000),
+      ];
+      final state = AppState.initial().copyWith(
+        payment: const PaymentSettings(
+          dailyRateMinor: 500000,
+          revenuePercent: 0,
+          advanceDay: 30,
+          salaryDay: 15,
+          advancePercent: 30,
+        ),
+        shifts: shifts,
+        payouts: const [],
+      );
+
+      final status = finance.calculatePayoutStatus(
+        state: state,
+        now: DateTime(2027, 1, 5),
+      );
+      expect(status.nextKind, PayoutKind.salary);
+      expect(status.nextDate, DateTime(2027, 1, 15));
+      expect(status.periodMonth, DateTime(2026, 12, 1));
+      expect(status.unrecordedPayoutKind, PayoutKind.advance);
+      expect(status.unrecordedPayoutDate, DateTime(2026, 12, 30));
+      expect(status.unrecordedPayoutAmountMinor, 300000);
+      expect(status.estimatedNextPayoutMinor, 700000);
+    });
+
+    test('clamps advanceDay 30 to Feb 28 (non-leap) and Feb 29 (leap)', () {
+      final base = AppState.initial().copyWith(
+        payment: const PaymentSettings(
+          dailyRateMinor: 200000,
+          revenuePercent: 0,
+          advanceDay: 30,
+          salaryDay: 15,
+        ),
+      );
+
+      final nonLeap = finance.calculatePayoutStatus(
+        state: base,
+        now: DateTime(2026, 2, 20),
+      );
+      expect(nonLeap.nextKind, PayoutKind.advance);
+      expect(nonLeap.nextDate, DateTime(2026, 2, 28));
+
+      final leap = finance.calculatePayoutStatus(
+        state: base,
+        now: DateTime(2024, 2, 20),
+      );
+      expect(leap.nextKind, PayoutKind.advance);
+      expect(leap.nextDate, DateTime(2024, 2, 29));
+    });
+
+    test(
+      'empty payouts baseline starts on the 1st day of the current month',
+      () {
+        final state = AppState.initial().copyWith(
+          shifts: [
+            _shiftWithEarnings(DateTime(2026, 9, 30), 500000),
+            _shiftWithEarnings(DateTime(2026, 10, 1), 300000),
+          ],
+          payouts: const [],
+        );
+
+        final status = finance.calculatePayoutStatus(
+          state: state,
+          now: DateTime(2026, 10, 5),
+        );
+        expect(status.earnedSinceLastPayoutMinor, 300000);
+      },
+    );
+
+    test(
+      'PaymentSettings.fromJson defaults match AppState.initial and clamp percents',
+      () {
+        final fromEmpty = PaymentSettings.fromJson(const {});
+        final initial = AppState.initial().payment;
+        expect(fromEmpty.advanceDay, initial.advanceDay);
+        expect(fromEmpty.salaryDay, initial.salaryDay);
+
+        const over = PaymentSettings(
+          dailyRateMinor: 100000,
+          revenuePercent: 0,
+          advanceDay: 30,
+          salaryDay: 15,
+          advancePercent: 140,
+        );
+        expect(over.salaryPercent, 0);
+        expect(over.copyWith(advancePercent: -10).advancePercent, 0);
+      },
+    );
+
+    test('earnings clamps negative inputs and keeps daily mode daily', () {
+      const payment = PaymentSettings(
+        dailyRateMinor: 200000,
+        revenuePercent: 10,
+        advanceDay: 30,
+        salaryDay: 15,
+        advanceMode: AdvanceCalculationMode.hourly,
+        salaryMode: SalaryCalculationMode.daily,
+        hourlyRateMinor: 30000,
+      );
+      expect(
+        finance.earnings(
+          revenueMinor: -50000,
+          payment: payment,
+          workedHours: -5,
+        ),
+        200000,
+      );
+    });
+
+    test('Shift.copyWith can clear nullable custom and manual fields', () {
+      final original = _shiftWithEarnings(DateTime(2026, 10, 5), 100000)
+          .copyWith(
+            customDailyRateMinor: 150000,
+            customHourlyRateMinor: 20000,
+            customRevenuePercent: 7.5,
+            manualEarningsMinor: 180000,
+          );
+      final cleared = original.copyWith(
+        clearCustomDailyRateMinor: true,
+        clearCustomHourlyRateMinor: true,
+        clearCustomRevenuePercent: true,
+        clearManualEarningsMinor: true,
+      );
+      expect(cleared.customDailyRateMinor, isNull);
+      expect(cleared.customHourlyRateMinor, isNull);
+      expect(cleared.customRevenuePercent, isNull);
+      expect(cleared.manualEarningsMinor, isNull);
+    });
   });
 }
 

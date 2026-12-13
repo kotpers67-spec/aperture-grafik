@@ -14,7 +14,11 @@ import 'presentation/app_shell.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting();
-  await NotificationService.instance.initialize();
+  try {
+    await NotificationService.instance.initialize();
+  } catch (error) {
+    debugPrint('Notification initialization failed: $error');
+  }
   runApp(const ProviderScope(child: ApertureApp()));
 }
 
@@ -36,16 +40,21 @@ class _ApertureAppState extends ConsumerState<ApertureApp> {
       next,
     ) {
       final data = next.asData?.value;
-      if (data != null) {
+      if (data != null && data.settings.onboardingComplete) {
         final previousData = previous?.asData?.value;
         if (previousData != null &&
+            previousData.settings.onboardingComplete &&
             !NotificationService.shouldRescheduleForStateChange(
               previousData,
               data,
             )) {
           return;
         }
-        unawaited(NotificationService.instance.scheduleAll(data));
+        unawaited(
+          NotificationService.instance.scheduleAll(data).catchError((Object error) {
+            debugPrint('Notification scheduling failed: $error');
+          }),
+        );
       }
     }, fireImmediately: true);
   }

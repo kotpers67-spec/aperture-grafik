@@ -41,7 +41,7 @@ class ScheduleService {
       schedule.end.hour,
       schedule.end.minute,
     );
-    return schedule.end.minutesSinceMidnight <=
+    return schedule.end.minutesSinceMidnight <
             schedule.start.minutesSinceMidnight
         ? DateTime(
             date.year,
@@ -54,6 +54,9 @@ class ScheduleService {
   }
 
   DateTime? nextWorkDay(Schedule schedule, DateTime from) {
+    if (schedule.type == ScheduleType.weekdays && schedule.weekdays.isEmpty) {
+      return null;
+    }
     for (var offset = 0; offset < 370; offset++) {
       final candidate = DateTime(from.year, from.month, from.day + offset);
       if (isWorkDay(schedule, candidate)) return candidate;

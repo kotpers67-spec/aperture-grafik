@@ -24,6 +24,47 @@ class Strings {
   String get earnedSinceLastPayout => isRu ? 'Заработано с последней выплаты' : 'Earned since last payout';
   String get expectedNextPayout => isRu ? 'К следующей выплате' : 'Next payout expected';
   String get todayIsPayoutDay => isRu ? 'Сегодня день выплаты!' : 'Today is payout day!';
+  String get todayIsAdvanceDay =>
+      isRu ? 'Сегодня день аванса!' : 'Today is advance day!';
+  String get todayIsSalaryDay =>
+      isRu ? 'Сегодня день зарплаты!' : 'Today is salary day!';
+  String get perHour => isRu ? '/ч' : '/h';
+  String get languageDialogTitle => isRu ? 'Язык' : 'Language';
+  String get scheduleTitle => isRu ? 'График' : 'Schedule';
+  String get colleaguesTitle => isRu ? 'Коллеги' : 'Colleagues';
+  String get colleagueNameHint => isRu ? 'Имя коллеги' : 'Colleague name';
+  String get startLabel => isRu ? 'Начало' : 'Start';
+  String get endLabel => isRu ? 'Конец' : 'End';
+  String get plannedDate => isRu ? 'Плановая дата' : 'Target date';
+  String get estimatedAmount => isRu ? 'Расчётная сумма' : 'Estimated amount';
+  String timeRemaining(String eta) =>
+      isRu ? 'Осталось ~$eta' : '~$eta remaining';
+  String unrecordedPayoutTooltip(PayoutKind kind) => kind == PayoutKind.advance
+      ? (isRu
+            ? 'Аванс не внесён — нажмите для деталей'
+            : 'Advance not recorded — tap for details')
+      : (isRu
+            ? 'Зарплата не внесена — нажмите для деталей'
+            : 'Salary not recorded — tap for details');
+  String unrecordedPayoutTitle(PayoutKind kind, String monthName) =>
+      kind == PayoutKind.advance
+      ? (isRu
+            ? 'Вы не внесли аванс за $monthName'
+            : 'Advance not recorded for $monthName')
+      : (isRu
+            ? 'Вы не внесли зарплату за $monthName'
+            : 'Salary not recorded for $monthName');
+  String unrecordedPayoutExplanation(PayoutKind kind) =>
+      kind == PayoutKind.advance
+      ? (isRu
+            ? 'Пока аванс не внесён, он показан отдельно рядом с зарплатой. После внесения записи «+ аванс» исчезнет, и останется только сумма зарплаты.'
+            : 'Until the advance is recorded, it is shown separately next to salary. Once recorded, "+ advance" will disappear and only the salary will remain.')
+      : (isRu
+            ? 'Пока зарплата за прошлый месяц не внесена, она показана отдельно рядом с авансом. После внесения записи «+ зарплата» исчезнет.'
+            : 'Until the previous month salary is recorded, it is shown separately next to the advance. Once recorded, "+ salary" will disappear.');
+  String recordPayoutAction(PayoutKind kind) => kind == PayoutKind.advance
+      ? (isRu ? 'Внести аванс' : 'Record advance')
+      : (isRu ? 'Внести зарплату' : 'Record salary');
   String get payoutDate => isRu ? 'Дата выплаты' : 'Payout date';
   String get payoutAmount => isRu ? 'Сумма выплаты' : 'Payout amount';
   String get payoutKind => isRu ? 'Тип выплаты' : 'Payout type';
@@ -82,8 +123,9 @@ class Strings {
   String get advanceModeLabel =>
       isRu ? 'Режим расчета аванса' : 'Advance formula mode';
   String get modePercent => isRu ? 'Процент от месяца' : 'Month percentage';
-  String get modeShiftsWorked =>
-      isRu ? 'По сменам (до дня аванса)' : 'By shifts worked (1-15th)';
+  String get modeShiftsWorked => isRu
+      ? 'По сменам (до дня аванса)'
+      : 'By shifts worked (up to advance day)';
   String get modeFixedAmount =>
       isRu ? 'Фиксированная сумма' : 'Fixed amount';
   String get modeHourly => isRu ? 'Почасовая ставка' : 'Hourly rate';

@@ -48,10 +48,23 @@ class RevenueRecommendationService {
     final reference = weekday.length >= 2
         ? (weekdayAverage * .65 + overall * .35).round()
         : overall.round();
-    final deviation = _standardDeviation(recent, overall).round();
+    final unweightedMean = _average(recent);
+    final deviation = _standardDeviation(recent, unweightedMean).round();
     final range = math.max(deviation, (reference * .15).round()).toInt();
     final latest = history.last;
-    final unusualThreshold = overall + math.max(deviation * 1.5, overall * .25);
+    final baseline = history.length > 1
+        ? history.sublist(0, history.length - 1).reversed.take(12).toList().reversed.toList()
+        : const <Shift>[];
+    final bool latestWasUnusuallyHigh;
+    if (baseline.isEmpty) {
+      latestWasUnusuallyHigh = false;
+    } else {
+      final baselineMean = _average(baseline);
+      final baselineDeviation = _standardDeviation(baseline, baselineMean);
+      final unusualThreshold =
+          baselineMean + math.max(baselineDeviation * 1.5, baselineMean * .25);
+      latestWasUnusuallyHigh = latest.revenueMinor > unusualThreshold;
+    }
 
     return RevenueRecommendation(
       referenceMinor: reference,
@@ -59,7 +72,7 @@ class RevenueRecommendationService {
       upperMinor: reference + range,
       sampleSize: history.length,
       usuallyHigherOnThisWeekday: reference > overall * 1.2,
-      latestWasUnusuallyHigh: latest.revenueMinor > unusualThreshold,
+      latestWasUnusuallyHigh: latestWasUnusuallyHigh,
     );
   }
 

@@ -72,7 +72,7 @@ void main() {
         actualAmountMinor: 390000,
       );
 
-      expect(rate, 130000);
+      expect(rate, 1300000);
       final shifts = controller.state.requireValue.shifts;
       expect(
         shifts.singleWhere((s) => s.id == 'before').earningsMinor,
