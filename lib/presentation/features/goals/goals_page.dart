@@ -9,12 +9,12 @@ import '../../../domain/finance_service.dart';
 import '../../../domain/models.dart';
 import '../../../shared/widgets/craft_surface.dart';
 
-String _formatRubMinor(int minor) {
+String _formatRubMinor(int minor, {Currency currency = Currency.rub}) {
   final rubles = minor / 100.0;
   final hasKopecks = minor % 100 != 0;
   final fmt = NumberFormat.currency(
     locale: 'ru_RU',
-    symbol: '₽',
+    symbol: currency.symbol,
     decimalDigits: hasKopecks ? 2 : 0,
   );
   return fmt.format(rubles);
@@ -28,6 +28,7 @@ class GoalSummaryCard extends StatelessWidget {
     required this.hidden,
     required this.isRussian,
     required this.onTap,
+    this.currency = Currency.rub,
   });
 
   final FinancialGoal goal;
@@ -35,6 +36,7 @@ class GoalSummaryCard extends StatelessWidget {
   final bool hidden;
   final bool isRussian;
   final VoidCallback onTap;
+  final Currency currency;
 
   @override
   Widget build(BuildContext context) {

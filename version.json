@@ -1,6 +1,6 @@
 {
-  "version": "v0.4.2",
-  "versionCode": 23,
-  "changelog": "• Новый фирменный ярлык приложения в стиле Swiss Precision (диафрагма + сетка смен с красным акцентом)\n• Включает все исправления v0.4.1 (отпечаток пальца, отчёт Аванс/Зарплата, 2 языка RU/EN, прогноз месяца)",
-  "apkDownloadUrl": "https://github.com/kotpers67-spec/aperture-grafik/releases/download/v0.4.2/aperture-grafik.apk"
+  "version": "v0.5.0",
+  "versionCode": 24,
+  "changelog": "• Виджет рабочего стола Android с 3 режимами приватности (уважать «глаз»/PIN, показывать всё, только расписание)\n• Мультивалютность: RUB ₽, KZT ₸, BYN Br, UAH ₴, USD $, EUR €\n• Рабочие расходы (дорога, обеды, форма, комиссия) и чистый итог после расходов\n• Экспорт графика на месяц в Google Календарь (.ics), PNG-карточку и текст\n• Аналитика по дням недели и коллегам + поиск и фильтр смен\n• Адаптивные иконки Android 13+ (Material You monochrome)",
+  "apkDownloadUrl": "https://github.com/kotpers67-spec/aperture-grafik/releases/download/v0.5.0/aperture-grafik.apk"
 }

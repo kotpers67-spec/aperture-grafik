@@ -1,6 +1,38 @@
 import 'models.dart';
 import 'schedule_service.dart';
 
+class WeekdayStats {
+  const WeekdayStats({
+    required this.weekday,
+    required this.shiftsCount,
+    required this.totalHours,
+    required this.totalEarningsMinor,
+    required this.averageEarningsMinor,
+    required this.averageRevenueMinor,
+  });
+
+  final int weekday;
+  final int shiftsCount;
+  final double totalHours;
+  final int totalEarningsMinor;
+  final int averageEarningsMinor;
+  final int averageRevenueMinor;
+}
+
+class ColleagueStats {
+  const ColleagueStats({
+    required this.colleague,
+    required this.shiftsCount,
+    required this.averageRevenueMinor,
+    required this.averageEarningsMinor,
+  });
+
+  final Colleague colleague;
+  final int shiftsCount;
+  final int averageRevenueMinor;
+  final int averageEarningsMinor;
+}
+
 class TaxBreakdown {
   const TaxBreakdown({
     required this.grossMinor,
@@ -653,6 +685,85 @@ class FinanceService {
       return DateTime(d.year, d.month - 1, 1);
     }
     return DateTime(d.year, d.month, 1);
+  }
+
+  int totalExpensesMinor(
+    AppState state,
+    DateTime month, {
+    String? workplaceId,
+  }) {
+    return state.expenses
+        .where((e) {
+          if (workplaceId != null && e.workplaceId != workplaceId) return false;
+          return e.date.year == month.year && e.date.month == month.month;
+        })
+        .fold<int>(0, (sum, e) => sum + e.amountMinor);
+  }
+
+  Map<int, WeekdayStats> weekdayBreakdown(
+    AppState state, {
+    DateTime? from,
+    String? workplaceId,
+  }) {
+    final grouped = <int, List<Shift>>{};
+    for (final s in state.shifts) {
+      if (!s.kind.isWorking) continue;
+      if (workplaceId != null && s.workplaceId != workplaceId) continue;
+      if (from != null &&
+          s.date.isBefore(DateTime(from.year, from.month, from.day))) {
+        continue;
+      }
+      grouped.putIfAbsent(s.date.weekday, () => []).add(s);
+    }
+    final result = <int, WeekdayStats>{};
+    for (var day = DateTime.monday; day <= DateTime.sunday; day++) {
+      final list = grouped[day] ?? const [];
+      if (list.isEmpty) continue;
+      final totalEarn = list.fold<int>(0, (sum, e) => sum + e.earningsMinor);
+      final totalRev = list.fold<int>(0, (sum, e) => sum + e.revenueMinor);
+      final totalHrs = list.fold<double>(0, (sum, e) => sum + e.durationHours);
+      result[day] = WeekdayStats(
+        weekday: day,
+        shiftsCount: list.length,
+        totalHours: totalHrs,
+        totalEarningsMinor: totalEarn,
+        averageEarningsMinor: (totalEarn / list.length).round(),
+        averageRevenueMinor: (totalRev / list.length).round(),
+      );
+    }
+    return result;
+  }
+
+  List<ColleagueStats> colleagueBreakdown(
+    AppState state, {
+    DateTime? from,
+    String? workplaceId,
+  }) {
+    final result = <ColleagueStats>[];
+    for (final colleague in state.colleagues) {
+      final list = state.shifts.where((s) {
+        if (!s.kind.isWorking) return false;
+        if (workplaceId != null && s.workplaceId != workplaceId) return false;
+        if (from != null &&
+            s.date.isBefore(DateTime(from.year, from.month, from.day))) {
+          return false;
+        }
+        return s.colleagueIds.contains(colleague.id);
+      }).toList();
+      if (list.isEmpty) continue;
+      final totalEarn = list.fold<int>(0, (sum, e) => sum + e.earningsMinor);
+      final totalRev = list.fold<int>(0, (sum, e) => sum + e.revenueMinor);
+      result.add(
+        ColleagueStats(
+          colleague: colleague,
+          shiftsCount: list.length,
+          averageRevenueMinor: (totalRev / list.length).round(),
+          averageEarningsMinor: (totalEarn / list.length).round(),
+        ),
+      );
+    }
+    result.sort((a, b) => b.averageRevenueMinor.compareTo(a.averageRevenueMinor));
+    return result;
   }
 
   DateTime _day(DateTime value) => DateTime(value.year, value.month, value.day);

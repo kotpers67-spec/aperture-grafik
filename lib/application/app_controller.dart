@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/platform/home_widget_bridge.dart';
 import '../data/app_repository.dart';
 import '../data/sqlite_app_repository.dart';
 import '../domain/finance_service.dart';
@@ -72,6 +73,7 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
       try {
         await _repository.save(value);
         _lastPersistedState = value;
+        unawaited(HomeWidgetBridge.updateFromState(value));
       } catch (error) {
         // A newer optimistic save may already include this change. Roll back
         // and report an error only when this failed value is still current.
@@ -608,9 +610,66 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
       if (!mounted) return;
       onSaveError(null);
       state = AsyncValue.data(parsed);
+      unawaited(HomeWidgetBridge.updateFromState(parsed));
     });
     _saveTail = importOp.catchError((Object _) {});
     await importOp;
+  }
+
+  Future<void> setCurrency(Currency currency) async {
+    if (!state.hasValue) return;
+    await _save(
+      _data.copyWith(settings: _data.settings.copyWith(currency: currency)),
+    );
+  }
+
+  Future<void> setWidgetPrivacyMode(WidgetPrivacyMode mode) async {
+    if (!state.hasValue) return;
+    await _save(
+      _data.copyWith(
+        settings: _data.settings.copyWith(widgetPrivacyMode: mode),
+      ),
+    );
+  }
+
+  Future<void> saveExpense({
+    String? id,
+    required DateTime date,
+    required ExpenseCategory category,
+    required int amountMinor,
+    required String comment,
+    String? workplaceId,
+  }) async {
+    if (!state.hasValue) return;
+    final now = DateTime.now();
+    final existing = id == null
+        ? null
+        : _data.expenses.where((e) => e.id == id).firstOrNull;
+    if (id != null && existing == null) return;
+    final item = Expense(
+      id: id ?? _uuid.v4(),
+      date: DateTime(date.year, date.month, date.day),
+      category: category,
+      amountMinor: amountMinor < 0 ? 0 : amountMinor,
+      comment: comment.trim(),
+      workplaceId: workplaceId ?? _data.settings.activeWorkplaceId,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    );
+    final updated = [
+      ..._data.expenses.where((e) => e.id != item.id),
+      item,
+    ]..sort((a, b) => b.date.compareTo(a.date));
+    await _save(_data.copyWith(expenses: updated));
+  }
+
+  Future<void> deleteExpense(String id) async {
+    if (!state.hasValue) return;
+    await _save(
+      _data.copyWith(
+        expenses: _data.expenses.where((e) => e.id != id).toList(),
+      ),
+    );
   }
 
   String exportBackup() => _data.toBackupJson();

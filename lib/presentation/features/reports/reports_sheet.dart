@@ -8,21 +8,18 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../application/app_controller.dart';
+import '../../../core/formatting/currency_formatter.dart';
 import '../../../core/theme/style_spec.dart';
 import '../../../domain/finance_service.dart';
 import '../../../domain/models.dart';
 import '../../../domain/report_service.dart';
 import '../../../shared/widgets/craft_surface.dart';
 
-String _formatRubMinor(int minor, {required bool isRu}) {
-  final rubles = minor / 100.0;
-  final hasKopecks = minor % 100 != 0;
-  return NumberFormat.currency(
-    locale: isRu ? 'ru_RU' : 'en_US',
-    symbol: isRu ? '₽' : 'RUB ',
-    decimalDigits: hasKopecks ? 2 : 0,
-  ).format(rubles);
-}
+String _formatMoney(
+  int minor, {
+  required Currency currency,
+  required bool isRu,
+}) => formatMoneyMinor(minor, currency: currency, isRussian: isRu);
 
 Future<void> showReportsSheet(
   BuildContext context,
@@ -437,7 +434,7 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                       children: [
                         _SummaryRow(
                           label: isRu ? 'Начислено (gross)' : 'Gross',
-                          value: _formatRubMinor(summary.grossMinor, isRu: isRu),
+                          value: _formatMoney(summary.grossMinor, currency: summary.currency, isRu: isRu),
                           hidden: hidden,
                         ),
                         const Divider(height: 16),
@@ -445,27 +442,43 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                           label: isRu
                               ? 'Налог (${payment.effectiveTaxPercent.toStringAsFixed(payment.effectiveTaxPercent % 1 == 0 ? 0 : 1)}%)'
                               : 'Tax (${payment.effectiveTaxPercent.toStringAsFixed(payment.effectiveTaxPercent % 1 == 0 ? 0 : 1)}%)',
-                          value: _formatRubMinor(summary.taxMinor, isRu: isRu),
+                          value: _formatMoney(summary.taxMinor, currency: summary.currency, isRu: isRu),
                           hidden: hidden,
                           valueColor: scheme.error,
                         ),
                         const Divider(height: 16),
                         _SummaryRow(
                           label: isRu ? 'На руки (net)' : 'Net',
-                          value: _formatRubMinor(summary.netMinor, isRu: isRu),
+                          value: _formatMoney(summary.netMinor, currency: summary.currency, isRu: isRu),
                           hidden: hidden,
                           emphasize: true,
                         ),
+                        if (summary.expensesMinor > 0) ...[
+                          const Divider(height: 16),
+                          _SummaryRow(
+                            label: isRu ? 'Рабочие расходы' : 'Work expenses',
+                            value: _formatMoney(summary.expensesMinor, currency: summary.currency, isRu: isRu),
+                            hidden: hidden,
+                            valueColor: scheme.error,
+                          ),
+                          const SizedBox(height: 6),
+                          _SummaryRow(
+                            label: isRu ? 'Чистыми после расходов' : 'Net after expenses',
+                            value: _formatMoney(summary.netAfterExpensesMinor, currency: summary.currency, isRu: isRu),
+                            hidden: hidden,
+                            emphasize: true,
+                          ),
+                        ],
                         const Divider(height: 16),
                         _SummaryRow(
                           label: isRu ? 'Всего выплачено' : 'Total paid',
-                          value: _formatRubMinor(summary.totalPaidMinor, isRu: isRu),
+                          value: _formatMoney(summary.totalPaidMinor, currency: summary.currency, isRu: isRu),
                           hidden: hidden,
                         ),
                         const SizedBox(height: 8),
                         _SummaryRow(
                           label: isRu ? 'К выдаче' : 'Remaining due',
-                          value: _formatRubMinor(summary.totalDueMinor, isRu: isRu),
+                          value: _formatMoney(summary.totalDueMinor, currency: summary.currency, isRu: isRu),
                           hidden: hidden,
                           emphasize: true,
                           valueColor: scheme.primary,
@@ -487,8 +500,9 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                         const SizedBox(height: 10),
                         _SummaryRow(
                           label: isRu ? 'Аванс (расчёт)' : 'Advance (est.)',
-                          value: _formatRubMinor(
+                          value: _formatMoney(
                             summary.estimatedAdvanceMinor,
+                            currency: summary.currency,
                             isRu: isRu,
                           ),
                           hidden: hidden,
@@ -496,8 +510,9 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                         const SizedBox(height: 6),
                         _SummaryRow(
                           label: isRu ? 'Выплачено аванса' : 'Advance paid',
-                          value: _formatRubMinor(
+                          value: _formatMoney(
                             summary.advancePaidMinor,
+                            currency: summary.currency,
                             isRu: isRu,
                           ),
                           hidden: hidden,
@@ -505,8 +520,9 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                         const SizedBox(height: 6),
                         _SummaryRow(
                           label: isRu ? 'Остаток аванса' : 'Advance due',
-                          value: _formatRubMinor(
+                          value: _formatMoney(
                             summary.advanceDueMinor,
+                            currency: summary.currency,
                             isRu: isRu,
                           ),
                           hidden: hidden,
@@ -518,8 +534,9 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                         const Divider(height: 18),
                         _SummaryRow(
                           label: isRu ? 'Зарплата (расчёт)' : 'Salary (est.)',
-                          value: _formatRubMinor(
+                          value: _formatMoney(
                             summary.estimatedSalaryMinor,
+                            currency: summary.currency,
                             isRu: isRu,
                           ),
                           hidden: hidden,
@@ -527,8 +544,9 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                         const SizedBox(height: 6),
                         _SummaryRow(
                           label: isRu ? 'Выплачено зарплаты' : 'Salary paid',
-                          value: _formatRubMinor(
+                          value: _formatMoney(
                             summary.salaryPaidMinor,
+                            currency: summary.currency,
                             isRu: isRu,
                           ),
                           hidden: hidden,
@@ -536,8 +554,9 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                         const SizedBox(height: 6),
                         _SummaryRow(
                           label: isRu ? 'Остаток зарплаты' : 'Salary due',
-                          value: _formatRubMinor(
+                          value: _formatMoney(
                             summary.salaryDueMinor,
+                            currency: summary.currency,
                             isRu: isRu,
                           ),
                           hidden: hidden,

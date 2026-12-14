@@ -2,7 +2,25 @@ import 'dart:convert';
 
 enum AppLanguage { russian, english }
 
-enum Currency { rub }
+enum Currency {
+  rub('₽', 'RUB', 'Российский рубль', 'Russian Ruble'),
+  kzt('₸', 'KZT', 'Казахстанский тенге', 'Kazakhstani Tenge'),
+  byn('Br', 'BYN', 'Белорусский рубль', 'Belarusian Ruble'),
+  uah('₴', 'UAH', 'Украинская гривна', 'Ukrainian Hryvnia'),
+  usd('\$', 'USD', 'Доллар США', 'US Dollar'),
+  eur('€', 'EUR', 'Евро', 'Euro');
+
+  const Currency(this.symbol, this.code, this.labelRu, this.labelEn);
+
+  final String symbol;
+  final String code;
+  final String labelRu;
+  final String labelEn;
+}
+
+enum WidgetPrivacyMode { respectPrivacy, alwaysShow, scheduleOnly }
+
+enum ExpenseCategory { transport, food, uniform, commission, other }
 
 enum AppThemeMode {
   standard,
@@ -81,6 +99,10 @@ class FeatureModules {
     this.multiWorkplaceEnabled = true,
     this.absencesAndOvertimeEnabled = true,
     this.securityAndPrivacyEnabled = true,
+    this.expensesEnabled = true,
+    this.scheduleShareEnabled = true,
+    this.homeWidgetEnabled = true,
+    this.advancedAnalyticsEnabled = true,
   });
 
   final bool reportsAndTaxEnabled;
@@ -88,6 +110,10 @@ class FeatureModules {
   final bool multiWorkplaceEnabled;
   final bool absencesAndOvertimeEnabled;
   final bool securityAndPrivacyEnabled;
+  final bool expensesEnabled;
+  final bool scheduleShareEnabled;
+  final bool homeWidgetEnabled;
+  final bool advancedAnalyticsEnabled;
 
   FeatureModules copyWith({
     bool? reportsAndTaxEnabled,
@@ -95,6 +121,10 @@ class FeatureModules {
     bool? multiWorkplaceEnabled,
     bool? absencesAndOvertimeEnabled,
     bool? securityAndPrivacyEnabled,
+    bool? expensesEnabled,
+    bool? scheduleShareEnabled,
+    bool? homeWidgetEnabled,
+    bool? advancedAnalyticsEnabled,
   }) => FeatureModules(
     reportsAndTaxEnabled: reportsAndTaxEnabled ?? this.reportsAndTaxEnabled,
     goalsEnabled: goalsEnabled ?? this.goalsEnabled,
@@ -104,6 +134,11 @@ class FeatureModules {
         absencesAndOvertimeEnabled ?? this.absencesAndOvertimeEnabled,
     securityAndPrivacyEnabled:
         securityAndPrivacyEnabled ?? this.securityAndPrivacyEnabled,
+    expensesEnabled: expensesEnabled ?? this.expensesEnabled,
+    scheduleShareEnabled: scheduleShareEnabled ?? this.scheduleShareEnabled,
+    homeWidgetEnabled: homeWidgetEnabled ?? this.homeWidgetEnabled,
+    advancedAnalyticsEnabled:
+        advancedAnalyticsEnabled ?? this.advancedAnalyticsEnabled,
   );
 
   Map<String, dynamic> toJson() => {
@@ -112,6 +147,10 @@ class FeatureModules {
     'multiWorkplaceEnabled': multiWorkplaceEnabled,
     'absencesAndOvertimeEnabled': absencesAndOvertimeEnabled,
     'securityAndPrivacyEnabled': securityAndPrivacyEnabled,
+    'expensesEnabled': expensesEnabled,
+    'scheduleShareEnabled': scheduleShareEnabled,
+    'homeWidgetEnabled': homeWidgetEnabled,
+    'advancedAnalyticsEnabled': advancedAnalyticsEnabled,
   };
 
   factory FeatureModules.fromJson(Map<String, dynamic> json) => FeatureModules(
@@ -122,6 +161,11 @@ class FeatureModules {
         json['absencesAndOvertimeEnabled'] as bool? ?? true,
     securityAndPrivacyEnabled:
         json['securityAndPrivacyEnabled'] as bool? ?? true,
+    expensesEnabled: json['expensesEnabled'] as bool? ?? true,
+    scheduleShareEnabled: json['scheduleShareEnabled'] as bool? ?? true,
+    homeWidgetEnabled: json['homeWidgetEnabled'] as bool? ?? true,
+    advancedAnalyticsEnabled:
+        json['advancedAnalyticsEnabled'] as bool? ?? true,
   );
 }
 
@@ -171,6 +215,7 @@ class AppSettings {
     this.biometricsEnabled = true,
     this.featureModules = const FeatureModules(),
     this.activeWorkplaceId,
+    this.widgetPrivacyMode = WidgetPrivacyMode.respectPrivacy,
   });
 
   final AppLanguage language;
@@ -188,6 +233,7 @@ class AppSettings {
   final bool biometricsEnabled;
   final FeatureModules featureModules;
   final String? activeWorkplaceId;
+  final WidgetPrivacyMode widgetPrivacyMode;
 
   AppSettings copyWith({
     AppLanguage? language,
@@ -206,6 +252,7 @@ class AppSettings {
     FeatureModules? featureModules,
     String? activeWorkplaceId,
     bool clearActiveWorkplaceId = false,
+    WidgetPrivacyMode? widgetPrivacyMode,
   }) => AppSettings(
     language: language ?? this.language,
     currency: currency ?? this.currency,
@@ -226,6 +273,7 @@ class AppSettings {
     activeWorkplaceId: clearActiveWorkplaceId
         ? null
         : activeWorkplaceId ?? this.activeWorkplaceId,
+    widgetPrivacyMode: widgetPrivacyMode ?? this.widgetPrivacyMode,
   );
 
   Map<String, dynamic> toJson() => {
@@ -244,6 +292,7 @@ class AppSettings {
     'biometricsEnabled': biometricsEnabled,
     'featureModules': featureModules.toJson(),
     if (activeWorkplaceId != null) 'activeWorkplaceId': activeWorkplaceId,
+    'widgetPrivacyMode': widgetPrivacyMode.name,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -252,9 +301,10 @@ class AppSettings {
         json['language'] as String?,
         AppLanguage.russian,
       ),
-      // Backups created before RUB-only mode may contain "usd". Keep them
-      // readable while normalising all monetary values to the supported currency.
-      currency: Currency.rub,
+      currency: Currency.values.byNameOr(
+        json['currency'] as String?,
+        Currency.rub,
+      ),
       themeMode: AppThemeMode.values.byNameOr(
         json['themeMode'] as String?,
         AppThemeMode.standard,
@@ -276,6 +326,10 @@ class AppSettings {
             )
           : const FeatureModules(),
       activeWorkplaceId: json['activeWorkplaceId'] as String?,
+      widgetPrivacyMode: WidgetPrivacyMode.values.byNameOr(
+        json['widgetPrivacyMode'] as String?,
+        WidgetPrivacyMode.respectPrivacy,
+      ),
     );
   }
 }
@@ -947,6 +1001,74 @@ class FinancialGoal {
   );
 }
 
+class Expense {
+  const Expense({
+    required this.id,
+    required this.date,
+    required this.category,
+    required this.amountMinor,
+    required this.comment,
+    required this.createdAt,
+    required this.updatedAt,
+    this.workplaceId,
+  });
+
+  final String id;
+  final DateTime date;
+  final ExpenseCategory category;
+  final int amountMinor;
+  final String comment;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final String? workplaceId;
+
+  Expense copyWith({
+    DateTime? date,
+    ExpenseCategory? category,
+    int? amountMinor,
+    String? comment,
+    DateTime? updatedAt,
+    String? workplaceId,
+    bool clearWorkplaceId = false,
+  }) => Expense(
+    id: id,
+    date: date ?? this.date,
+    category: category ?? this.category,
+    amountMinor: amountMinor ?? this.amountMinor,
+    comment: comment ?? this.comment,
+    createdAt: createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+    workplaceId: clearWorkplaceId ? null : workplaceId ?? this.workplaceId,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'date': date.toIso8601String(),
+    'category': category.name,
+    'amountMinor': amountMinor,
+    'comment': comment,
+    'createdAt': createdAt.toIso8601String(),
+    'updatedAt': updatedAt.toIso8601String(),
+    if (workplaceId != null) 'workplaceId': workplaceId,
+  };
+
+  factory Expense.fromJson(Map<String, dynamic> json) => Expense(
+    id: json['id'] as String,
+    date: DateTime.parse(json['date'] as String),
+    category: ExpenseCategory.values.byNameOr(
+      json['category'] as String?,
+      ExpenseCategory.other,
+    ),
+    amountMinor: (json['amountMinor'] as num?)?.toInt() ?? 0,
+    comment: json['comment'] as String? ?? '',
+    createdAt:
+        DateTime.tryParse(json['createdAt'] as String? ?? '') ?? DateTime.now(),
+    updatedAt:
+        DateTime.tryParse(json['updatedAt'] as String? ?? '') ?? DateTime.now(),
+    workplaceId: json['workplaceId'] as String?,
+  );
+}
+
 class AppState {
   const AppState({
     required this.settings,
@@ -957,6 +1079,7 @@ class AppState {
     this.payouts = const [],
     this.workplaces = const [],
     this.goals = const [],
+    this.expenses = const [],
   });
 
   final AppSettings settings;
@@ -967,6 +1090,7 @@ class AppState {
   final List<Payout> payouts;
   final List<Workplace> workplaces;
   final List<FinancialGoal> goals;
+  final List<Expense> expenses;
 
   factory AppState.initial() {
     final now = DateTime.now();
@@ -1003,6 +1127,7 @@ class AppState {
       payouts: const [],
       workplaces: const [],
       goals: const [],
+      expenses: const [],
     );
   }
 
@@ -1015,6 +1140,7 @@ class AppState {
     List<Payout>? payouts,
     List<Workplace>? workplaces,
     List<FinancialGoal>? goals,
+    List<Expense>? expenses,
   }) => AppState(
     settings: settings ?? this.settings,
     schedule: schedule ?? this.schedule,
@@ -1024,10 +1150,11 @@ class AppState {
     payouts: payouts ?? this.payouts,
     workplaces: workplaces ?? this.workplaces,
     goals: goals ?? this.goals,
+    expenses: expenses ?? this.expenses,
   );
 
   Map<String, dynamic> toJson() => {
-    'schemaVersion': 2,
+    'schemaVersion': 3,
     'settings': settings.toJson(),
     'schedule': schedule.toJson(),
     'payment': payment.toJson(),
@@ -1036,13 +1163,14 @@ class AppState {
     'payouts': payouts.map((item) => item.toJson()).toList(),
     'workplaces': workplaces.map((item) => item.toJson()).toList(),
     'goals': goals.map((item) => item.toJson()).toList(),
+    'expenses': expenses.map((item) => item.toJson()).toList(),
   };
 
   String toBackupJson() => const JsonEncoder.withIndent('  ').convert(toJson());
 
   factory AppState.fromJson(Map<String, dynamic> json) {
     final version = json['schemaVersion'];
-    if (version != 1 && version != 2) {
+    if (version != 1 && version != 2 && version != 3) {
       throw const FormatException('Unsupported backup version.');
     }
     return AppState(
@@ -1079,6 +1207,11 @@ class AppState {
           .map(
             (item) =>
                 FinancialGoal.fromJson(Map<String, dynamic>.from(item as Map)),
+          )
+          .toList(),
+      expenses: (json['expenses'] as List<dynamic>? ?? const [])
+          .map(
+            (item) => Expense.fromJson(Map<String, dynamic>.from(item as Map)),
           )
           .toList(),
     );

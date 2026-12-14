@@ -27,6 +27,9 @@ class MonthPayrollSummary {
     required this.tipsMinor,
     required this.bonusMinor,
     required this.penaltyMinor,
+    required this.expensesMinor,
+    required this.netAfterExpensesMinor,
+    required this.currency,
   });
 
   final DateTime month;
@@ -46,6 +49,9 @@ class MonthPayrollSummary {
   final int tipsMinor;
   final int bonusMinor;
   final int penaltyMinor;
+  final int expensesMinor;
+  final int netAfterExpensesMinor;
+  final Currency currency;
 }
 
 class ReportService {
@@ -71,6 +77,16 @@ class ReportService {
     final tipsMinor = shifts.fold<int>(0, (s, e) => s + e.tipsMinor);
     final bonusMinor = shifts.fold<int>(0, (s, e) => s + e.bonusMinor);
     final penaltyMinor = shifts.fold<int>(0, (s, e) => s + e.penaltyMinor);
+    final expensesMinor = state.settings.featureModules.expensesEnabled
+        ? finance.totalExpensesMinor(
+            state,
+            targetMonth,
+            workplaceId: workplaceId,
+          )
+        : 0;
+    final netAfterExpensesMinor = (tax.netMinor - expensesMinor) < 0
+        ? 0
+        : (tax.netMinor - expensesMinor);
 
     // Расчётный аванс за этот месяц
     final estimatedAdvanceGross = _estimateAdvanceForMonth(
@@ -127,6 +143,9 @@ class ReportService {
       tipsMinor: tipsMinor,
       bonusMinor: bonusMinor,
       penaltyMinor: penaltyMinor,
+      expensesMinor: expensesMinor,
+      netAfterExpensesMinor: netAfterExpensesMinor,
+      currency: state.settings.currency,
     );
   }
 
@@ -156,43 +175,49 @@ class ReportService {
   }) {
     final s = summarizeMonth(state, month, workplaceId: workplaceId);
     final mStr = DateFormat('yyyy-MM').format(s.month);
+    final sym = s.currency.symbol;
+    final code = s.currency.code;
     if (isRussian) {
       return [
         'Aperture Grafik • Отчёт за $mStr',
         'Смен: ${s.shiftsCount} (${s.totalHours.toStringAsFixed(1)} ч)',
-        'Начислено: ${_minorToStr(s.grossMinor)} ₽',
-        if (s.taxMinor > 0) 'Налог: ${_minorToStr(s.taxMinor)} ₽',
-        'На руки: ${_minorToStr(s.netMinor)} ₽',
+        'Начислено: ${_minorToStr(s.grossMinor)} $sym',
+        if (s.taxMinor > 0) 'Налог: ${_minorToStr(s.taxMinor)} $sym',
+        'На руки: ${_minorToStr(s.netMinor)} $sym',
+        if (s.expensesMinor > 0)
+          'Рабочие расходы: ${_minorToStr(s.expensesMinor)} $sym (чистыми: ${_minorToStr(s.netAfterExpensesMinor)} $sym)',
         '--- Аванс ---',
-        'Расчётный аванс: ${_minorToStr(s.estimatedAdvanceMinor)} ₽',
-        'Выплачено аванса: ${_minorToStr(s.advancePaidMinor)} ₽',
-        'Остаток аванса: ${_minorToStr(s.advanceDueMinor)} ₽',
+        'Расчётный аванс: ${_minorToStr(s.estimatedAdvanceMinor)} $sym',
+        'Выплачено аванса: ${_minorToStr(s.advancePaidMinor)} $sym',
+        'Остаток аванса: ${_minorToStr(s.advanceDueMinor)} $sym',
         '--- Зарплата ---',
-        'Расчётная зарплата: ${_minorToStr(s.estimatedSalaryMinor)} ₽',
-        'Выплачено зарплаты: ${_minorToStr(s.salaryPaidMinor)} ₽',
-        'Остаток зарплаты: ${_minorToStr(s.salaryDueMinor)} ₽',
+        'Расчётная зарплата: ${_minorToStr(s.estimatedSalaryMinor)} $sym',
+        'Выплачено зарплаты: ${_minorToStr(s.salaryPaidMinor)} $sym',
+        'Остаток зарплаты: ${_minorToStr(s.salaryDueMinor)} $sym',
         '--- Итого ---',
-        'Всего выплачено: ${_minorToStr(s.totalPaidMinor)} ₽',
-        'К выдаче: ${_minorToStr(s.totalDueMinor)} ₽',
+        'Всего выплачено: ${_minorToStr(s.totalPaidMinor)} $sym',
+        'К выдаче: ${_minorToStr(s.totalDueMinor)} $sym',
       ].join('\n');
     }
     return [
       'Aperture Grafik • Report $mStr',
       'Shifts: ${s.shiftsCount} (${s.totalHours.toStringAsFixed(1)} h)',
-      'Gross: ${_minorToStr(s.grossMinor)} RUB',
-      if (s.taxMinor > 0) 'Tax: ${_minorToStr(s.taxMinor)} RUB',
-      'Net: ${_minorToStr(s.netMinor)} RUB',
+      'Gross: ${_minorToStr(s.grossMinor)} $code',
+      if (s.taxMinor > 0) 'Tax: ${_minorToStr(s.taxMinor)} $code',
+      'Net: ${_minorToStr(s.netMinor)} $code',
+      if (s.expensesMinor > 0)
+        'Work expenses: ${_minorToStr(s.expensesMinor)} $code (net after: ${_minorToStr(s.netAfterExpensesMinor)} $code)',
       '--- Advance ---',
-      'Estimated advance: ${_minorToStr(s.estimatedAdvanceMinor)} RUB',
-      'Advance paid: ${_minorToStr(s.advancePaidMinor)} RUB',
-      'Advance due: ${_minorToStr(s.advanceDueMinor)} RUB',
+      'Estimated advance: ${_minorToStr(s.estimatedAdvanceMinor)} $code',
+      'Advance paid: ${_minorToStr(s.advancePaidMinor)} $code',
+      'Advance due: ${_minorToStr(s.advanceDueMinor)} $code',
       '--- Salary ---',
-      'Estimated salary: ${_minorToStr(s.estimatedSalaryMinor)} RUB',
-      'Salary paid: ${_minorToStr(s.salaryPaidMinor)} RUB',
-      'Salary due: ${_minorToStr(s.salaryDueMinor)} RUB',
+      'Estimated salary: ${_minorToStr(s.estimatedSalaryMinor)} $code',
+      'Salary paid: ${_minorToStr(s.salaryPaidMinor)} $code',
+      'Salary due: ${_minorToStr(s.salaryDueMinor)} $code',
       '--- Total ---',
-      'Total paid: ${_minorToStr(s.totalPaidMinor)} RUB',
-      'Remaining due: ${_minorToStr(s.totalDueMinor)} RUB',
+      'Total paid: ${_minorToStr(s.totalPaidMinor)} $code',
+      'Remaining due: ${_minorToStr(s.totalDueMinor)} $code',
     ].join('\n');
   }
 
@@ -210,10 +235,12 @@ class ReportService {
     final buf = StringBuffer('\uFEFF');
     final dateFmt = DateFormat('yyyy-MM-dd');
 
+    final sym = summary.currency.symbol;
+    final code = summary.currency.code;
     if (isRussian) {
-      buf.writeln('Тип,Дата,Категория,Часы,Выручка (₽),Чаевые (₽),Премия (₽),Штраф (₽),Итого (₽),Комментарий');
+      buf.writeln('Тип,Дата,Категория,Часы,Выручка ($sym),Чаевые ($sym),Премия ($sym),Штраф ($sym),Итого ($sym),Комментарий');
     } else {
-      buf.writeln('Type,Date,Category,Hours,Revenue (RUB),Tips (RUB),Bonus (RUB),Penalty (RUB),Total (RUB),Comment');
+      buf.writeln('Type,Date,Category,Hours,Revenue ($code),Tips ($code),Bonus ($code),Penalty ($code),Total ($code),Comment');
     }
 
     for (final shift in shifts) {
@@ -254,10 +281,14 @@ class ReportService {
 
     buf.writeln();
     if (isRussian) {
-      buf.writeln('Сводка,Значение (₽)');
+      buf.writeln('Сводка,Значение ($sym)');
       buf.writeln('Начислено (gross),${_minorToStr(summary.grossMinor)}');
       buf.writeln('Налог,${_minorToStr(summary.taxMinor)}');
       buf.writeln('На руки (net),${_minorToStr(summary.netMinor)}');
+      if (summary.expensesMinor > 0) {
+        buf.writeln('Рабочие расходы,${_minorToStr(summary.expensesMinor)}');
+        buf.writeln('Чистыми после расходов,${_minorToStr(summary.netAfterExpensesMinor)}');
+      }
       buf.writeln('Расчётный аванс,${_minorToStr(summary.estimatedAdvanceMinor)}');
       buf.writeln('Выплачено аванса,${_minorToStr(summary.advancePaidMinor)}');
       buf.writeln('Остаток аванса,${_minorToStr(summary.advanceDueMinor)}');
@@ -267,10 +298,14 @@ class ReportService {
       buf.writeln('Всего выплачено,${_minorToStr(summary.totalPaidMinor)}');
       buf.writeln('К выдаче,${_minorToStr(summary.totalDueMinor)}');
     } else {
-      buf.writeln('Summary,Amount (RUB)');
+      buf.writeln('Summary,Amount ($code)');
       buf.writeln('Gross,${_minorToStr(summary.grossMinor)}');
       buf.writeln('Tax,${_minorToStr(summary.taxMinor)}');
       buf.writeln('Net,${_minorToStr(summary.netMinor)}');
+      if (summary.expensesMinor > 0) {
+        buf.writeln('Work expenses,${_minorToStr(summary.expensesMinor)}');
+        buf.writeln('Net after expenses,${_minorToStr(summary.netAfterExpensesMinor)}');
+      }
       buf.writeln('Estimated advance,${_minorToStr(summary.estimatedAdvanceMinor)}');
       buf.writeln('Advance paid,${_minorToStr(summary.advancePaidMinor)}');
       buf.writeln('Advance due,${_minorToStr(summary.advanceDueMinor)}');
@@ -364,10 +399,10 @@ class ReportService {
               ),
               pw.TableRow(
                 children: [
-                  _pdfCell(_moneyPdf(summary.grossMinor, hasUnicode)),
-                  _pdfCell(_moneyPdf(summary.taxMinor, hasUnicode)),
-                  _pdfCell(_moneyPdf(summary.totalPaidMinor, hasUnicode)),
-                  _pdfCell(_moneyPdf(summary.totalDueMinor, hasUnicode), bold: true),
+                  _pdfCell(_moneyPdf(summary.grossMinor, hasUnicode, summary.currency)),
+                  _pdfCell(_moneyPdf(summary.taxMinor, hasUnicode, summary.currency)),
+                  _pdfCell(_moneyPdf(summary.totalPaidMinor, hasUnicode, summary.currency)),
+                  _pdfCell(_moneyPdf(summary.totalDueMinor, hasUnicode, summary.currency), bold: true),
                 ],
               ),
             ],
@@ -393,17 +428,17 @@ class ReportService {
               pw.TableRow(
                 children: [
                   _pdfCell(t('Аванс', 'Advance'), bold: true),
-                  _pdfCell(_moneyPdf(summary.estimatedAdvanceMinor, hasUnicode)),
-                  _pdfCell(_moneyPdf(summary.advancePaidMinor, hasUnicode)),
-                  _pdfCell(_moneyPdf(summary.advanceDueMinor, hasUnicode), bold: true),
+                  _pdfCell(_moneyPdf(summary.estimatedAdvanceMinor, hasUnicode, summary.currency)),
+                  _pdfCell(_moneyPdf(summary.advancePaidMinor, hasUnicode, summary.currency)),
+                  _pdfCell(_moneyPdf(summary.advanceDueMinor, hasUnicode, summary.currency), bold: true),
                 ],
               ),
               pw.TableRow(
                 children: [
                   _pdfCell(t('Зарплата', 'Salary'), bold: true),
-                  _pdfCell(_moneyPdf(summary.estimatedSalaryMinor, hasUnicode)),
-                  _pdfCell(_moneyPdf(summary.salaryPaidMinor, hasUnicode)),
-                  _pdfCell(_moneyPdf(summary.salaryDueMinor, hasUnicode), bold: true),
+                  _pdfCell(_moneyPdf(summary.estimatedSalaryMinor, hasUnicode, summary.currency)),
+                  _pdfCell(_moneyPdf(summary.salaryPaidMinor, hasUnicode, summary.currency)),
+                  _pdfCell(_moneyPdf(summary.salaryDueMinor, hasUnicode, summary.currency), bold: true),
                 ],
               ),
             ],
@@ -443,8 +478,8 @@ class ReportService {
                             ? shift.durationHours.toStringAsFixed(1)
                             : '0.0',
                       ),
-                      _pdfCell(_moneyPdf(shift.revenueMinor, hasUnicode)),
-                      _pdfCell(_moneyPdf(shift.earningsMinor, hasUnicode)),
+                      _pdfCell(_moneyPdf(shift.revenueMinor, hasUnicode, summary.currency)),
+                      _pdfCell(_moneyPdf(shift.earningsMinor, hasUnicode, summary.currency)),
                     ],
                   ),
               ],
@@ -482,7 +517,7 @@ class ReportService {
                             ? t('Аванс', 'Advance')
                             : t('Зарплата', 'Salary'),
                       ),
-                      _pdfCell(_moneyPdf(payout.amountMinor, hasUnicode)),
+                      _pdfCell(_moneyPdf(payout.amountMinor, hasUnicode, summary.currency)),
                       _pdfCell(safeText(payout.comment)),
                     ],
                   ),
@@ -565,9 +600,11 @@ class ReportService {
 
   String _minorToStr(int minor) => (minor / 100.0).toStringAsFixed(2);
 
-  String _moneyPdf(int minor, bool hasUnicode) {
+  String _moneyPdf(int minor, bool hasUnicode, Currency currency) {
     final formatted = (minor / 100.0).toStringAsFixed(2);
-    return hasUnicode ? '$formatted ₽' : '$formatted RUB';
+    return hasUnicode
+        ? '$formatted ${currency.symbol}'
+        : '$formatted ${currency.code}';
   }
 
   String _csvCell(String raw) {

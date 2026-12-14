@@ -14,6 +14,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../application/app_controller.dart';
+import '../core/formatting/currency_formatter.dart';
 import '../core/l10n/strings.dart';
 import '../core/motion/tactile_physics.dart';
 import '../core/notifications/notification_service.dart';
@@ -27,6 +28,8 @@ import '../domain/schedule_service.dart';
 import '../domain/update_backup_service.dart';
 import '../domain/update_service.dart';
 import '../shared/widgets/craft_surface.dart';
+import 'features/calendar/schedule_share_sheet.dart';
+import 'features/expenses/expenses_sheet.dart';
 import 'features/goals/goals_page.dart';
 import 'features/reports/reports_sheet.dart';
 import 'features/security/app_lock_screen.dart';
@@ -826,6 +829,7 @@ class HomePage extends ConsumerWidget {
                       ),
                       hidden: data.settings.privacyHidden,
                       isRussian: strings.isRu,
+                      currency: data.settings.currency,
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
                           builder: (_) => const GoalsPage(),
@@ -961,6 +965,8 @@ class CalendarPage extends ConsumerStatefulWidget {
 class _CalendarPageState extends ConsumerState<CalendarPage> {
   late DateTime month = DateTime(DateTime.now().year, DateTime.now().month);
   int _monthDirection = 1;
+  String _searchQuery = '';
+  ShiftKind? _filterKind;
 
   @override
   Widget build(BuildContext context) {
@@ -1045,16 +1051,32 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
     });
     final history =
         scopedShifts
-            .where(
-              (item) =>
-                  item.date.year == month.year &&
-                  item.date.month == month.month,
-            )
+            .where((item) {
+              if (item.date.year != month.year ||
+                  item.date.month != month.month) {
+                return false;
+              }
+              if (_filterKind != null && item.kind != _filterKind) return false;
+              if (_searchQuery.trim().isNotEmpty) {
+                final q = _searchQuery.trim().toLowerCase();
+                final matchComment = item.comment.toLowerCase().contains(q);
+                final matchDay = '${item.date.day}'.contains(q);
+                if (!matchComment && !matchDay) return false;
+              }
+              return true;
+            })
             .toList()
           ..sort((a, b) => b.date.compareTo(a.date));
     return _PageScaffold(
       title: strings.calendar,
       actions: [
+        if (modules.scheduleShareEnabled)
+          IconButton(
+            tooltip: strings.isRu ? 'Поделиться графиком' : 'Share schedule',
+            onPressed: () =>
+                showScheduleShareSheet(context, ref, month: month),
+            icon: const Icon(Icons.ios_share_rounded),
+          ),
         IconButton(
           onPressed: () => showShiftEditor(
             context,
@@ -1168,6 +1190,42 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
             strings.isRu ? 'Завершённые смены' : 'Completed shifts',
             style: Theme.of(context).textTheme.titleMedium,
           ),
+          if (modules.advancedAnalyticsEnabled) ...[
+            const SizedBox(height: 10),
+            TextField(
+              onChanged: (v) => setState(() => _searchQuery = v),
+              decoration: InputDecoration(
+                isDense: true,
+                prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                hintText: strings.isRu
+                    ? 'Поиск по числу или комментарию'
+                    : 'Search by day or note',
+              ),
+            ),
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  FilterChip(
+                    label: Text(strings.isRu ? 'Все' : 'All'),
+                    selected: _filterKind == null,
+                    onSelected: (_) => setState(() => _filterKind = null),
+                  ),
+                  const SizedBox(width: 6),
+                  for (final k in ShiftKind.values) ...[
+                    FilterChip(
+                      label: Text(strings.shiftKindName(k)),
+                      selected: _filterKind == k,
+                      onSelected: (sel) =>
+                          setState(() => _filterKind = sel ? k : null),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           if (history.isEmpty)
             _EmptyCard(
@@ -1495,6 +1553,162 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
               onPressed: () => showReportsSheet(context, ref),
             ),
           ],
+          if (modules.expensesEnabled) ...[
+            const SizedBox(height: 16),
+            Builder(
+              builder: (context) {
+                final monthExpenses = finance.totalExpensesMinor(
+                  data,
+                  monthStart,
+                  workplaceId: activeWorkplaceId,
+                );
+                final netAfterExpenses = (taxBreakdown.netMinor - monthExpenses) < 0
+                    ? 0
+                    : (taxBreakdown.netMinor - monthExpenses);
+                return CraftCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.receipt_long_outlined,
+                            size: 18,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              strings.isRu ? 'Рабочие расходы' : 'Work expenses',
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                          ),
+                          TextButton.icon(
+                            onPressed: () => showExpensesSheet(
+                              context,
+                              ref,
+                              initialMonth: monthStart,
+                            ),
+                            icon: const Icon(Icons.edit_outlined, size: 16),
+                            label: Text(strings.isRu ? 'Открыть' : 'Open'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      _SummaryLine(
+                        label: strings.isRu ? 'Расходы за месяц' : 'Month expenses',
+                        value: money(data, monthExpenses),
+                        hidden: data.settings.privacyHidden,
+                      ),
+                      const SizedBox(height: 6),
+                      _SummaryLine(
+                        label: strings.isRu
+                            ? 'Чистыми после расходов'
+                            : 'Net after expenses',
+                        value: money(data, netAfterExpenses),
+                        emphasized: true,
+                        hidden: data.settings.privacyHidden,
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ],
+          if (modules.advancedAnalyticsEnabled) ...[
+            const SizedBox(height: 16),
+            Builder(
+              builder: (context) {
+                final weekdays = finance.weekdayBreakdown(
+                  data,
+                  from: from,
+                  workplaceId: activeWorkplaceId,
+                );
+                final colleagues = finance.colleagueBreakdown(
+                  data,
+                  from: from,
+                  workplaceId: activeWorkplaceId,
+                );
+                final dayLabels = strings.isRu
+                    ? const {
+                        1: 'Пн',
+                        2: 'Вт',
+                        3: 'Ср',
+                        4: 'Чт',
+                        5: 'Пт',
+                        6: 'Сб',
+                        7: 'Вс',
+                      }
+                    : const {
+                        1: 'Mo',
+                        2: 'Tu',
+                        3: 'We',
+                        4: 'Th',
+                        5: 'Fr',
+                        6: 'Sa',
+                        7: 'Su',
+                      };
+                return Column(
+                  children: [
+                    if (weekdays.isNotEmpty)
+                      CraftCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              strings.isRu
+                                  ? 'Эффективность по дням недели'
+                                  : 'Weekday breakdown',
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                            const SizedBox(height: 10),
+                            for (final e in weekdays.entries) ...[
+                              _SummaryLine(
+                                label:
+                                    '${dayLabels[e.key] ?? ''} · ${e.value.shiftsCount} ${strings.isRu ? 'см.' : 'sh.'}',
+                                value: activePayment.trackRevenue
+                                    ? '${money(data, e.value.averageRevenueMinor)} / ${money(data, e.value.averageEarningsMinor)}'
+                                    : money(data, e.value.averageEarningsMinor),
+                                hidden: data.settings.privacyHidden,
+                              ),
+                              const SizedBox(height: 6),
+                            ],
+                          ],
+                        ),
+                      ),
+                    if (colleagues.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      CraftCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              strings.isRu
+                                  ? 'Средняя выручка с коллегами'
+                                  : 'Average revenue with colleagues',
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                            const SizedBox(height: 10),
+                            for (final c in colleagues.take(5)) ...[
+                              _SummaryLine(
+                                label:
+                                    '${c.colleague.name} (${c.shiftsCount})',
+                                value: activePayment.trackRevenue
+                                    ? money(data, c.averageRevenueMinor)
+                                    : money(data, c.averageEarningsMinor),
+                                hidden: data.settings.privacyHidden,
+                              ),
+                              const SizedBox(height: 6),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                );
+              },
+            ),
+          ],
           const SizedBox(height: 20),
           Card(
             child: Padding(
@@ -1643,8 +1857,82 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             title: strings.moduleSecurityAndPrivacy,
             subtitle: strings.securityTitle,
           ),
+          _SettingsSwitch(
+            value: modules.expensesEnabled,
+            onChanged: (value) => controller.updateFeatureModules(
+              modules.copyWith(expensesEnabled: value),
+            ),
+            icon: Icons.receipt_long_outlined,
+            title: strings.isRu ? 'Рабочие расходы' : 'Work expenses',
+            subtitle: strings.isRu
+                ? 'Дорога, обеды, форма и чистый итог'
+                : 'Transport, meals, uniform & net total',
+          ),
+          _SettingsSwitch(
+            value: modules.scheduleShareEnabled,
+            onChanged: (value) => controller.updateFeatureModules(
+              modules.copyWith(scheduleShareEnabled: value),
+            ),
+            icon: Icons.ios_share_rounded,
+            title: strings.isRu ? 'Экспорт графика' : 'Schedule export',
+            subtitle: strings.isRu
+                ? '.ics для календаря, PNG-карточка и текст'
+                : '.ics calendar, PNG card & text',
+          ),
+          _SettingsSwitch(
+            value: modules.homeWidgetEnabled,
+            onChanged: (value) => controller.updateFeatureModules(
+              modules.copyWith(homeWidgetEnabled: value),
+            ),
+            icon: Icons.widgets_outlined,
+            title: strings.isRu ? 'Виджет рабочего стола' : 'Home screen widget',
+            subtitle: strings.isRu
+                ? 'Следующая смена и выплата на экране'
+                : 'Next shift & payout on Android home screen',
+          ),
+          _SettingsSwitch(
+            value: modules.advancedAnalyticsEnabled,
+            onChanged: (value) => controller.updateFeatureModules(
+              modules.copyWith(advancedAnalyticsEnabled: value),
+            ),
+            icon: Icons.insights_outlined,
+            title: strings.isRu ? 'Глубокая аналитика и поиск' : 'Deep analytics & search',
+            subtitle: strings.isRu
+                ? 'Дни недели, коллеги и фильтр смен'
+                : 'Weekdays, colleagues & shift search',
+          ),
+          if (modules.expensesEnabled)
+            _SettingsTile(
+              icon: Icons.receipt_long_outlined,
+              title: strings.isRu ? 'Рабочие расходы' : 'Work expenses',
+              subtitle: strings.isRu
+                  ? 'Добавить или посмотреть расходы'
+                  : 'Add or review work expenses',
+              onTap: () => showExpensesSheet(context, ref),
+            ),
+          if (modules.homeWidgetEnabled)
+            _SettingsTile(
+              icon: Icons.widgets_outlined,
+              title: strings.isRu ? 'Приватность виджета' : 'Widget privacy',
+              subtitle: switch (data.settings.widgetPrivacyMode) {
+                WidgetPrivacyMode.respectPrivacy =>
+                  strings.isRu ? 'Прятать суммы при «глазе»/PIN' : 'Respect eye/PIN privacy',
+                WidgetPrivacyMode.alwaysShow =>
+                  strings.isRu ? 'Показывать всё' : 'Always show everything',
+                WidgetPrivacyMode.scheduleOnly =>
+                  strings.isRu ? 'Только расписание' : 'Schedule only',
+              },
+              onTap: () => _selectWidgetPrivacyMode(context, data, controller),
+            ),
           const SizedBox(height: 18),
           _SectionTitle(strings.isRu ? 'Оформление' : 'Appearance'),
+          _SettingsTile(
+            icon: Icons.currency_exchange_rounded,
+            title: strings.isRu ? 'Валюта' : 'Currency',
+            subtitle:
+                '${data.settings.currency.symbol} ${data.settings.currency.code} · ${strings.isRu ? data.settings.currency.labelRu : data.settings.currency.labelEn}',
+            onTap: () => _selectCurrency(context, data, controller),
+          ),
           _SettingsTile(
             icon: Icons.language,
             title: strings.isRu ? 'Язык' : 'Language',
@@ -6167,11 +6455,85 @@ String displayVersion(String raw) {
   return v;
 }
 
-String money(AppState data, int minor) => NumberFormat.currency(
-  locale: data.settings.language == AppLanguage.russian ? 'ru_RU' : 'en_US',
-  symbol: '₽',
-  decimalDigits: 2,
-).format(minor / 100);
+String money(AppState data, int minor) => formatMoneyMinor(
+  minor,
+  currency: data.settings.currency,
+  isRussian: data.settings.language == AppLanguage.russian,
+  showDecimalsIfWhole: true,
+);
+
+Future<void> _selectCurrency(
+  BuildContext context,
+  AppState data,
+  AppController controller,
+) async {
+  final isRu = data.settings.language == AppLanguage.russian;
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => SimpleDialog(
+      title: Text(isRu ? 'Выберите валюту' : 'Select currency'),
+      children: [
+        for (final c in Currency.values)
+          SimpleDialogOption(
+            onPressed: () {
+              controller.setCurrency(c);
+              Navigator.pop(ctx);
+            },
+            child: Row(
+              children: [
+                Text(
+                  '${c.symbol} ${c.code}',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(width: 10),
+                Expanded(child: Text(isRu ? c.labelRu : c.labelEn)),
+                if (data.settings.currency == c)
+                  const Icon(Icons.check_rounded, size: 18),
+              ],
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+Future<void> _selectWidgetPrivacyMode(
+  BuildContext context,
+  AppState data,
+  AppController controller,
+) async {
+  final isRu = data.settings.language == AppLanguage.russian;
+  String label(WidgetPrivacyMode m) => switch (m) {
+    WidgetPrivacyMode.respectPrivacy =>
+      isRu ? 'Уважать «глаз» и PIN' : 'Respect eye & PIN privacy',
+    WidgetPrivacyMode.alwaysShow =>
+      isRu ? 'Всегда показывать суммы' : 'Always show amounts',
+    WidgetPrivacyMode.scheduleOnly =>
+      isRu ? 'Только расписание (без денег)' : 'Schedule only (no money)',
+  };
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => SimpleDialog(
+      title: Text(isRu ? 'Режим виджета' : 'Widget privacy mode'),
+      children: [
+        for (final m in WidgetPrivacyMode.values)
+          SimpleDialogOption(
+            onPressed: () {
+              controller.setWidgetPrivacyMode(m);
+              Navigator.pop(ctx);
+            },
+            child: Row(
+              children: [
+                Expanded(child: Text(label(m))),
+                if (data.settings.widgetPrivacyMode == m)
+                  const Icon(Icons.check_rounded, size: 18),
+              ],
+            ),
+          ),
+      ],
+    ),
+  );
+}
 String _scheduleName(ScheduleType type, bool ru) => switch (type) {
   ScheduleType.threeThree => '3/3',
   ScheduleType.twoTwo => '2/2',
