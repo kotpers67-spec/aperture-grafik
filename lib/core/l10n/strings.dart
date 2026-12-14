@@ -152,4 +152,141 @@ class Strings {
       isRu ? 'Время и состав смены' : 'Shift time and team';
   String get shiftTimeTeamRevenue =>
       isRu ? 'Время, команда и выручка за день' : 'Time, team, and today’s revenue';
+
+  // --- 6 Design Styles ---
+  String designStyleName(AppDesignStyle style) => switch (style) {
+    AppDesignStyle.swiss => isRu ? 'Швейцарский' : 'Swiss',
+    AppDesignStyle.liquidGlass => isRu ? 'Жидкое стекло' : 'Liquid Glass',
+    AppDesignStyle.skeuomorphism => isRu ? 'Скевоморфизм' : 'Skeuomorphism',
+    AppDesignStyle.neumorphism => isRu ? 'Неоморфизм' : 'Neumorphism',
+    AppDesignStyle.neobrutalism => isRu ? 'Необрутализм' : 'Neobrutalism',
+    AppDesignStyle.claymorphism => isRu ? 'Клейморфизм' : 'Claymorphism',
+  };
+
+  String designStyleDescription(AppDesignStyle style) => switch (style) {
+    AppDesignStyle.swiss => isRu
+        ? 'Сетка, чёткие линии и табличные цифры'
+        : 'Crisp grid, hairlines, and tabular precision',
+    AppDesignStyle.liquidGlass => isRu
+        ? 'Матовое преломление и мягкие блики'
+        : 'Frosted refraction and specular depth',
+    AppDesignStyle.skeuomorphism => isRu
+        ? 'Тактильные фаски и глубина поверхностей'
+        : 'Beveled rims and tactile depth',
+    AppDesignStyle.neumorphism => isRu
+        ? 'Мягкий рельеф с двойным светом'
+        : 'Soft extruded relief with dual lighting',
+    AppDesignStyle.neobrutalism => isRu
+        ? 'Жирный контур и жёсткая смещённая тень'
+        : 'Bold ink borders and hard offset shadows',
+    AppDesignStyle.claymorphism => isRu
+        ? 'Объёмная матовая пластика и упругий отклик'
+        : 'Plush matte volume and bouncy physics',
+  };
+
+  // --- App Modules (Feature Flags) ---
+  String get appModulesTitle => isRu ? 'Модули приложения' : 'App modules';
+  String get appModulesSubtitle => isRu
+      ? 'Включайте только нужные инструменты'
+      : 'Enable only the tools you need';
+  String get moduleReportsAndTax =>
+      isRu ? 'Отчёты PDF/CSV и налоги' : 'PDF/CSV reports & taxes';
+  String get moduleGoals => isRu ? 'Финансовые цели' : 'Financial goals';
+  String get moduleMultiWorkplace =>
+      isRu ? 'Несколько работ / точек' : 'Multiple workplaces';
+  String get moduleAbsencesAndOvertime => isRu
+      ? 'Отсутствия, чаевые и коэффициенты'
+      : 'Absences, tips & multipliers';
+  String get moduleSecurityAndPrivacy =>
+      isRu ? 'PIN-код, биометрия и скрытие сумм' : 'PIN lock, biometrics & privacy';
+
+  // --- Reports (PDF / CSV) ---
+  String get exportReport => isRu ? 'Экспорт отчёта' : 'Export report';
+  String get exportPdfPayslip =>
+      isRu ? 'Расчётный листок (PDF)' : 'Payslip (PDF)';
+  String get exportCsvTable =>
+      isRu ? 'Таблица смен (CSV / Excel)' : 'Shifts table (CSV / Excel)';
+  String get reportPeriod => isRu ? 'Период отчёта' : 'Report period';
+  String get reportReady => isRu ? 'Отчёт сформирован' : 'Report generated';
+
+  // --- Taxes ---
+  String get taxSettingsTitle => isRu ? 'Налоговый режим' : 'Tax mode';
+  String taxModeName(TaxMode mode) => switch (mode) {
+    TaxMode.none => isRu ? 'Без налога' : 'No tax',
+    TaxMode.ndfl13 => isRu ? 'НДФЛ 13%' : 'Income tax 13%',
+    TaxMode.selfEmployed4 => isRu ? 'Самозанятый 4%' : 'Self-employed 4%',
+    TaxMode.selfEmployed6 => isRu ? 'Самозанятый 6%' : 'Self-employed 6%',
+    TaxMode.custom => isRu ? 'Своя ставка' : 'Custom rate',
+  };
+  String get customTaxPercentLabel =>
+      isRu ? 'Ставка налога (%)' : 'Tax rate (%)';
+  String get pricesAreNetLabel =>
+      isRu ? 'Ставка указана на руки (Net)' : 'Rates are net (take-home)';
+  String get grossAmount => isRu ? 'Начислено (Gross)' : 'Gross';
+  String get taxAmount => isRu ? 'Налог' : 'Tax';
+  String get netAmount => isRu ? 'На руки (Net)' : 'Net';
+
+  // --- Financial Goals ---
+  String get goalsTitle => isRu ? 'Финансовые цели' : 'Financial goals';
+  String get addGoal => isRu ? 'Новая цель' : 'New goal';
+  String get goalTitleLabel => isRu ? 'Название цели' : 'Goal title';
+  String get goalTargetLabel => isRu ? 'Целевая сумма' : 'Target amount';
+  String get goalDeadlineLabel => isRu ? 'Срок (дедлайн)' : 'Deadline';
+  String get goalCompleted => isRu ? 'Цель достигнута!' : 'Goal reached!';
+  String goalRemainingShifts(int count) =>
+      isRu ? 'Осталось смен: $count' : 'Shifts left: $count';
+  String goalNeededPerShift(String amount) =>
+      isRu ? 'Нужно за смену: $amount' : 'Needed per shift: $amount';
+
+  // --- Multi-Workplace ---
+  String get workplacesTitle =>
+      isRu ? 'Работы и точки' : 'Workplaces & locations';
+  String get addWorkplace => isRu ? 'Добавить точку' : 'Add workplace';
+  String get workplaceNameLabel =>
+      isRu ? 'Название точки' : 'Workplace name';
+  String get allWorkplaces => isRu ? 'Все точки' : 'All workplaces';
+  String get activeWorkplace => isRu ? 'Активная точка' : 'Active workplace';
+
+  // --- Shift Kinds (Absences) ---
+  String shiftKindName(ShiftKind kind) => switch (kind) {
+    ShiftKind.scheduled => isRu ? 'По графику' : 'Scheduled',
+    ShiftKind.extra => isRu ? 'Доп. смена' : 'Extra shift',
+    ShiftKind.sickLeave => isRu ? 'Больничный' : 'Sick leave',
+    ShiftKind.vacation => isRu ? 'Отпуск' : 'Vacation',
+    ShiftKind.dayOff => isRu ? 'Отгул' : 'Day off',
+    ShiftKind.swap => isRu ? 'Обмен сменой' : 'Shift swap',
+    ShiftKind.missed => isRu ? 'Пропуск' : 'Missed',
+  };
+
+  // --- Overtime, Tips, Bonuses, Penalties, Breaks ---
+  String get breakMinutesLabel =>
+      isRu ? 'Перерыв (мин)' : 'Break (min)';
+  String get tipsLabel => isRu ? 'Чаевые' : 'Tips';
+  String get bonusLabel => isRu ? 'Премия / доплата' : 'Bonus';
+  String get penaltyLabel => isRu ? 'Штраф / удержание' : 'Penalty / deduction';
+  String get rateMultiplierLabel =>
+      isRu ? 'Коэффициент ставки (×)' : 'Rate multiplier (×)';
+  String get nightShiftLabel => isRu ? 'Ночная смена' : 'Night shift';
+  String get holidayShiftLabel => isRu ? 'Праздничный день' : 'Holiday shift';
+  String get overtimeThresholdLabel =>
+      isRu ? 'Порог переработки (ч)' : 'Overtime threshold (h)';
+  String get overtimeMultiplierLabel =>
+      isRu ? 'Коэф. переработки (×)' : 'Overtime multiplier (×)';
+  String get holidayMultiplierLabel =>
+      isRu ? 'Коэф. праздника (×)' : 'Holiday multiplier (×)';
+  String get nightBonusPercentLabel =>
+      isRu ? 'Ночная надбавка (%)' : 'Night bonus (%)';
+
+  // --- Security & Privacy ---
+  String get securityTitle => isRu ? 'Безопасность и приватность' : 'Security & privacy';
+  String get privacyHiddenLabel =>
+      isRu ? 'Скрывать суммы на экранах' : 'Hide amounts on screens';
+  String get appLockLabel => isRu ? 'Блокировка PIN-кодом' : 'PIN lock';
+  String get biometricsLabel =>
+      isRu ? 'Вход по биометрии' : 'Unlock with biometrics';
+  String get enterPinTitle => isRu ? 'Введите PIN-код' : 'Enter PIN';
+  String get setupPinTitle => isRu ? 'Установите PIN-код' : 'Set PIN';
+  String get wrongPinError => isRu ? 'Неверный PIN-код' : 'Incorrect PIN';
+  String get unlockWithBiometrics =>
+      isRu ? 'Разблокировать биометрией' : 'Unlock with biometrics';
 }

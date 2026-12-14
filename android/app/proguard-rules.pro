@@ -17,3 +17,11 @@
 
 # open_filex
 -keep class com.crazecoder.openfile.** { *; }
+
+# local_auth
+-keep class androidx.biometric.** { *; }
+-keep class io.flutter.plugins.localauth.** { *; }
+
+# flutter_secure_storage
+-keep class com.it_nomads.fluttersecurestorage.** { *; }
+-keep class javax.crypto.** { *; }

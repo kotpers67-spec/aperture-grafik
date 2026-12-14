@@ -15,14 +15,22 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../application/app_controller.dart';
 import '../core/l10n/strings.dart';
+import '../core/motion/tactile_physics.dart';
 import '../core/notifications/notification_service.dart';
+import '../core/security/app_lock_service.dart';
 import '../core/theme/app_theme.dart';
+import '../core/theme/style_spec.dart';
 import '../domain/finance_service.dart';
 import '../domain/models.dart';
 import '../domain/revenue_recommendation_service.dart';
 import '../domain/schedule_service.dart';
 import '../domain/update_backup_service.dart';
 import '../domain/update_service.dart';
+import '../shared/widgets/craft_surface.dart';
+import 'features/goals/goals_page.dart';
+import 'features/reports/reports_sheet.dart';
+import 'features/security/app_lock_screen.dart';
+import 'features/workplaces/workplaces_sheet.dart';
 
 String _paymentSubtitle(AppState data, Strings strings) {
   final pay = data.payment;
@@ -53,18 +61,52 @@ class AppShell extends ConsumerStatefulWidget {
   ConsumerState<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends ConsumerState<AppShell> {
+class _AppShellState extends ConsumerState<AppShell>
+    with WidgetsBindingObserver {
   int index = 0;
   static bool _hasCheckedUpdatesOnStartup = false;
+  final AppLockService _lockService = AppLockService();
+  bool _locked = false;
+  bool _lockInitialized = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (!_hasCheckedUpdatesOnStartup) {
       _hasCheckedUpdatesOnStartup = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _silentCheckUpdates();
       });
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      final data = ref.read(appControllerProvider).asData?.value;
+      if (data != null &&
+          data.settings.featureModules.securityAndPrivacyEnabled &&
+          data.settings.appLockEnabled) {
+        if (mounted && !_locked) {
+          setState(() => _locked = true);
+        }
+      }
+    }
+  }
+
+  void _ensureInitialLockState(AppState data) {
+    if (_lockInitialized) return;
+    _lockInitialized = true;
+    if (data.settings.featureModules.securityAndPrivacyEnabled &&
+        data.settings.appLockEnabled) {
+      _locked = true;
     }
   }
 
@@ -132,100 +174,124 @@ class _AppShellState extends ConsumerState<AppShell> {
       );
     }
     final data = asyncState.requireValue;
+    _ensureInitialLockState(data);
     final strings = Strings(data.settings.language);
+    final modules = data.settings.featureModules;
+    if (_locked &&
+        modules.securityAndPrivacyEnabled &&
+        data.settings.appLockEnabled) {
+      return AppLockScreen(
+        isRussian: strings.isRu,
+        biometricsEnabled: data.settings.biometricsEnabled,
+        lockService: _lockService,
+        onUnlocked: () {
+          if (mounted) setState(() => _locked = false);
+        },
+      );
+    }
     final pages = [
       HomePage(data: data),
       CalendarPage(data: data),
       StatisticsPage(data: data),
       ProfilePage(data: data),
     ];
-    final scheme = Theme.of(context).colorScheme;
+    final spec = StyleSpec.of(context);
     final animateNavigation =
         data.settings.shiftAnimationsEnabled &&
         !MediaQuery.of(context).disableAnimations;
     final navigationDuration = animateNavigation
         ? const Duration(milliseconds: 260)
         : Duration.zero;
-    return Scaffold(
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          for (var pageIndex = 0; pageIndex < pages.length; pageIndex++)
-            Positioned.fill(
-              child: ExcludeSemantics(
-                excluding: pageIndex != index,
-                child: IgnorePointer(
-                  ignoring: pageIndex != index,
-                  child: AnimatedSlide(
-                    duration: navigationDuration,
-                    curve: Curves.easeOutCubic,
-                    offset: pageIndex == index
-                        ? Offset.zero
-                        : const Offset(0, .018),
-                    child: AnimatedOpacity(
+    return CraftBackdrop(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            for (var pageIndex = 0; pageIndex < pages.length; pageIndex++)
+              Positioned.fill(
+                child: ExcludeSemantics(
+                  excluding: pageIndex != index,
+                  child: IgnorePointer(
+                    ignoring: pageIndex != index,
+                    child: AnimatedSlide(
                       duration: navigationDuration,
                       curve: Curves.easeOutCubic,
-                      opacity: pageIndex == index ? 1 : 0,
-                      child: TickerMode(
-                        enabled: pageIndex == index,
-                        child: pages[pageIndex],
+                      offset: pageIndex == index
+                          ? Offset.zero
+                          : const Offset(0, .018),
+                      child: AnimatedOpacity(
+                        duration: navigationDuration,
+                        curve: Curves.easeOutCubic,
+                        opacity: pageIndex == index ? 1 : 0,
+                        child: TickerMode(
+                          enabled: pageIndex == index,
+                          child: pages[pageIndex],
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
-        ],
-      ),
-      bottomNavigationBar: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(
-            top: BorderSide(color: scheme.outlineVariant.withValues(alpha: .7)),
-          ),
+          ],
         ),
-        child: SafeArea(
-          top: false,
-          child: NavigationBar(
-            selectedIndex: index,
-            onDestinationSelected: (value) => setState(() => index = value),
-            destinations: [
-              NavigationDestination(
-                icon: _AnimatedNavigationIcon(
-                  selected: index == 0,
-                  enabled: animateNavigation,
-                  idleIcon: Icons.local_cafe_outlined,
-                  activeIcon: Icons.local_cafe_rounded,
-                ),
-                label: strings.home,
+        bottomNavigationBar: DecoratedBox(
+          decoration: BoxDecoration(
+            color: spec.surfaceElevated,
+            border: Border(
+              top: BorderSide(
+                color: spec.borderColor.withValues(alpha: .7),
+                width: spec.physics == MaterialPhysics.neobrutalism
+                    ? spec.borderWidth
+                    : 1,
               ),
-              NavigationDestination(
-                icon: _AnimatedNavigationIcon(
-                  selected: index == 1,
-                  enabled: animateNavigation,
-                  idleIcon: Icons.calendar_month_outlined,
-                  activeIcon: Icons.calendar_month_rounded,
+            ),
+          ),
+          child: SafeArea(
+            top: false,
+            child: NavigationBar(
+              backgroundColor: Colors.transparent,
+              selectedIndex: index,
+              onDestinationSelected: (value) => setState(() => index = value),
+              destinations: [
+                NavigationDestination(
+                  icon: _AnimatedNavigationIcon(
+                    selected: index == 0,
+                    enabled: animateNavigation,
+                    idleIcon: Icons.local_cafe_outlined,
+                    activeIcon: Icons.local_cafe_rounded,
+                  ),
+                  label: strings.home,
                 ),
-                label: strings.calendar,
-              ),
-              NavigationDestination(
-                icon: _AnimatedNavigationIcon(
-                  selected: index == 2,
-                  enabled: animateNavigation,
-                  idleIcon: Icons.insights_outlined,
-                  activeIcon: Icons.insights_rounded,
+                NavigationDestination(
+                  icon: _AnimatedNavigationIcon(
+                    selected: index == 1,
+                    enabled: animateNavigation,
+                    idleIcon: Icons.calendar_month_outlined,
+                    activeIcon: Icons.calendar_month_rounded,
+                  ),
+                  label: strings.calendar,
                 ),
-                label: strings.statistics,
-              ),
-              NavigationDestination(
-                icon: _AnimatedNavigationIcon(
-                  selected: index == 3,
-                  enabled: animateNavigation,
-                  idleIcon: Icons.tune_outlined,
-                  activeIcon: Icons.tune_rounded,
+                NavigationDestination(
+                  icon: _AnimatedNavigationIcon(
+                    selected: index == 2,
+                    enabled: animateNavigation,
+                    idleIcon: Icons.insights_outlined,
+                    activeIcon: Icons.insights_rounded,
+                  ),
+                  label: strings.statistics,
                 ),
-                label: strings.profile,
-              ),
-            ],
+                NavigationDestination(
+                  icon: _AnimatedNavigationIcon(
+                    selected: index == 3,
+                    enabled: animateNavigation,
+                    idleIcon: Icons.tune_outlined,
+                    activeIcon: Icons.tune_rounded,
+                  ),
+                  label: strings.profile,
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -606,30 +672,46 @@ class HomePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final strings = Strings(data.settings.language);
+    final modules = data.settings.featureModules;
+    final activeWorkplaceId = modules.multiWorkplaceEnabled
+        ? data.settings.activeWorkplaceId
+        : null;
+    const finance = FinanceService();
+    final activeSchedule = finance.scheduleForWorkplace(
+      data,
+      activeWorkplaceId,
+    );
+    final activePayment = finance.paymentForWorkplace(
+      data,
+      activeWorkplaceId,
+    );
+    final scopedShifts = activeWorkplaceId == null
+        ? data.shifts
+        : data.shifts.where((s) => s.workplaceId == activeWorkplaceId).toList();
     final animateShifts =
         data.settings.shiftAnimationsEnabled &&
         !MediaQuery.of(context).disableAnimations;
     final schedule = const ScheduleService();
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final planned = schedule.isWorkDay(data.schedule, today);
-    final existing = data.shifts
+    final planned = schedule.isWorkDay(activeSchedule, today);
+    final existing = scopedShifts
         .where((shift) => _sameDay(shift.date, today))
         .firstOrNull;
-    final starts = schedule.startAt(data.schedule, today);
-    final ends = schedule.endAt(data.schedule, today);
+    final starts = schedule.startAt(activeSchedule, today);
+    final ends = schedule.endAt(activeSchedule, today);
     final recommendation = const RevenueRecommendationService().recommend(
-      shifts: data.shifts,
+      shifts: scopedShifts,
       targetDate: today,
     );
     final yesterday = today.subtract(const Duration(days: 1));
-    final yesterdayShift = data.shifts
+    final yesterdayShift = scopedShifts
         .where((shift) => _sameDay(shift.date, yesterday))
         .firstOrNull;
-    final yesterdayStart = schedule.startAt(data.schedule, yesterday);
-    final yesterdayEnd = schedule.endAt(data.schedule, yesterday);
+    final yesterdayStart = schedule.startAt(activeSchedule, yesterday);
+    final yesterdayEnd = schedule.endAt(activeSchedule, yesterday);
     final isYesterdayOvernightActive =
-        schedule.isWorkDay(data.schedule, yesterday) &&
+        schedule.isWorkDay(activeSchedule, yesterday) &&
         yesterdayEnd.day != yesterday.day &&
         now.isAfter(yesterdayStart) &&
         now.isBefore(yesterdayEnd) &&
@@ -642,7 +724,7 @@ class HomePage extends ConsumerWidget {
         isYesterdayOvernightActive;
     final pendingDay = planned && now.isAfter(ends) && existing == null
         ? today
-        : (schedule.isWorkDay(data.schedule, yesterday) &&
+        : (schedule.isWorkDay(activeSchedule, yesterday) &&
                   yesterdayEnd.day != yesterday.day &&
                   now.isAfter(yesterdayEnd) &&
                   yesterdayShift == null
@@ -651,40 +733,135 @@ class HomePage extends ConsumerWidget {
     final completionDate = isYesterdayOvernightActive
         ? yesterday
         : (planned && existing == null ? today : pendingDay);
+    final primaryGoal = modules.goalsEnabled && data.goals.isNotEmpty
+        ? data.goals.first
+        : null;
     return _PageScaffold(
       title: strings.home,
+      actions: [
+        if (modules.securityAndPrivacyEnabled)
+          IconButton(
+            tooltip: strings.privacyHiddenLabel,
+            onPressed: () =>
+                ref.read(appControllerProvider.notifier).togglePrivacyHidden(),
+            icon: Icon(
+              data.settings.privacyHidden
+                  ? Icons.visibility_off_outlined
+                  : Icons.visibility_outlined,
+            ),
+          ),
+      ],
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
         children: [
-          _HomeGreeting(
-            date: DateFormat.yMMMMEEEEd(
-              strings.isRu ? 'ru_RU' : 'en_US',
-            ).format(now),
-            hour: now.hour,
-            isRussian: strings.isRu,
+          StaggeredEntrance(
+            index: 0,
+            child: _HomeGreeting(
+              date: DateFormat.yMMMMEEEEd(
+                strings.isRu ? 'ru_RU' : 'en_US',
+              ).format(now),
+              hour: now.hour,
+              isRussian: strings.isRu,
+            ),
           ),
-          const SizedBox(height: 22),
-          _HeroCard(
-            title: planned
-                ? (active
-                      ? (strings.isRu ? 'Смена идёт' : 'Shift in progress')
-                      : (strings.isRu ? 'Рабочий день' : 'Work day'))
-                : (strings.isRu ? 'Сегодня выходной' : 'Day off'),
-            subtitle: planned
-                ? '${data.schedule.start.format()} – ${data.schedule.end.format()}'
-                : (strings.isRu
-                      ? 'Следующая смена появится в календаре'
-                      : 'Your next shift is in the calendar'),
-            icon: planned
-                ? Icons.work_history_outlined
-                : Icons.weekend_outlined,
+          if (modules.multiWorkplaceEnabled) ...[
+            const SizedBox(height: 14),
+            StaggeredEntrance(
+              index: 1,
+              child: WorkplaceSwitcherBar(
+                workplaces: data.workplaces,
+                activeWorkplaceId: data.settings.activeWorkplaceId,
+                onSelected: (id) => ref
+                    .read(appControllerProvider.notifier)
+                    .setActiveWorkplace(id),
+                onManage: () => showWorkplacesSheet(context, ref),
+                isRussian: strings.isRu,
+              ),
+            ),
+          ],
+          const SizedBox(height: 18),
+          StaggeredEntrance(
+            index: 2,
+            child: _HeroCard(
+              title: planned
+                  ? (active
+                        ? (strings.isRu ? 'Смена идёт' : 'Shift in progress')
+                        : (strings.isRu ? 'Рабочий день' : 'Work day'))
+                  : (strings.isRu ? 'Сегодня выходной' : 'Day off'),
+              subtitle: planned
+                  ? '${activeSchedule.start.format()} – ${activeSchedule.end.format()}'
+                  : (strings.isRu
+                        ? 'Следующая смена появится в календаре'
+                        : 'Your next shift is in the calendar'),
+              icon: planned
+                  ? Icons.work_history_outlined
+                  : Icons.weekend_outlined,
+            ),
           ),
-          const SizedBox(height: 22),
-          PayoutSummaryCard(
-            data: data,
-            onAddPayout: () => showPayoutEditor(context, data: data),
+          const SizedBox(height: 18),
+          StaggeredEntrance(
+            index: 3,
+            child: PayoutSummaryCard(
+              data: data,
+              workplaceId: activeWorkplaceId,
+              onAddPayout: () => showPayoutEditor(context, data: data),
+            ),
           ),
-          const SizedBox(height: 22),
+          if (modules.goalsEnabled) ...[
+            const SizedBox(height: 18),
+            StaggeredEntrance(
+              index: 4,
+              child: primaryGoal != null
+                  ? GoalSummaryCard(
+                      goal: primaryGoal,
+                      progress: finance.calculateGoalProgress(
+                        primaryGoal,
+                        data,
+                        now,
+                      ),
+                      hidden: data.settings.privacyHidden,
+                      isRussian: strings.isRu,
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const GoalsPage(),
+                        ),
+                      ),
+                    )
+                  : CraftCard(
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const GoalsPage(),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.flag_outlined,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              strings.goalsTitle,
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                          ),
+                          Text(
+                            strings.addGoal,
+                            style: Theme.of(context).textTheme.labelMedium
+                                ?.copyWith(
+                                  color: Theme.of(context).colorScheme.primary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(Icons.chevron_right_rounded, size: 20),
+                        ],
+                      ),
+                    ),
+            ),
+          ],
+          const SizedBox(height: 20),
           _SectionTitle(
             existing != null
                 ? (strings.isRu ? 'Итоги дня' : 'Today’s result')
@@ -721,28 +898,25 @@ class HomePage extends ConsumerWidget {
                     shift: existing,
                     data: data,
                   )
-                : FilledButton.icon(
+                : CraftButton(
                     key: const ValueKey('add-shift-action'),
+                    expand: true,
                     onPressed: () => showShiftEditor(
                       context,
                       data: data,
                       date: today,
                       kind: planned ? ShiftKind.scheduled : ShiftKind.extra,
                     ),
-                    icon: Icon(
-                      planned
-                          ? Icons.check_circle_outline
-                          : Icons.add_circle_outline,
-                    ),
-                    label: Text(
-                      planned
-                          ? strings.completeDay
-                          : (strings.isRu ? 'Добавить смену' : 'Add shift'),
-                    ),
+                    icon: planned
+                        ? Icons.check_circle_outline
+                        : Icons.add_circle_outline,
+                    label: planned
+                        ? strings.completeDay
+                        : (strings.isRu ? 'Добавить смену' : 'Add shift'),
                   ),
           ),
-          if (data.payment.trackRevenue && recommendation != null) ...[
-            const SizedBox(height: 22),
+          if (activePayment.trackRevenue && recommendation != null) ...[
+            const SizedBox(height: 20),
             _SectionTitle(
               strings.isRu ? 'Ориентир на сегодня' : 'Today’s outlook',
             ),
@@ -753,15 +927,17 @@ class HomePage extends ConsumerWidget {
             ),
           ],
           const SizedBox(height: 14),
-          OutlinedButton.icon(
+          CraftButton(
+            secondary: true,
+            expand: true,
             onPressed: () => showShiftEditor(
               context,
               data: data,
               date: today,
               kind: ShiftKind.extra,
             ),
-            icon: const Icon(Icons.add_circle_outline_rounded),
-            label: Text(strings.isRu ? 'Внеплановая смена' : 'Extra shift'),
+            icon: Icons.add_circle_outline_rounded,
+            label: strings.isRu ? 'Внеплановая смена' : 'Extra shift',
           ),
         ],
       ),
@@ -785,6 +961,17 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
   Widget build(BuildContext context) {
     final data = widget.data;
     final strings = Strings(data.settings.language);
+    final modules = data.settings.featureModules;
+    final activeWorkplaceId = modules.multiWorkplaceEnabled
+        ? data.settings.activeWorkplaceId
+        : null;
+    final activeSchedule = const FinanceService().scheduleForWorkplace(
+      data,
+      activeWorkplaceId,
+    );
+    final scopedShifts = activeWorkplaceId == null
+        ? data.shifts
+        : data.shifts.where((s) => s.workplaceId == activeWorkplaceId).toList();
     final animateShifts =
         data.settings.shiftAnimationsEnabled &&
         !MediaQuery.of(context).disableAnimations;
@@ -795,10 +982,10 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
     final days = List<Widget>.generate(leading + lastDay, (index) {
       if (index < leading) return const SizedBox.shrink();
       final date = DateTime(month.year, month.month, index - leading + 1);
-      final shift = data.shifts
+      final shift = scopedShifts
           .where((item) => _sameDay(item.date, date))
           .firstOrNull;
-      final planned = schedule.isWorkDay(data.schedule, date);
+      final planned = schedule.isWorkDay(activeSchedule, date);
       final today = _sameDay(date, DateTime.now());
       return InkWell(
         borderRadius: BorderRadius.circular(16),
@@ -852,7 +1039,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
       );
     });
     final history =
-        data.shifts
+        scopedShifts
             .where(
               (item) =>
                   item.date.year == month.year &&
@@ -876,6 +1063,20 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
         children: [
+          if (modules.multiWorkplaceEnabled) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+              child: WorkplaceSwitcherBar(
+                workplaces: data.workplaces,
+                activeWorkplaceId: data.settings.activeWorkplaceId,
+                onSelected: (id) => ref
+                    .read(appControllerProvider.notifier)
+                    .setActiveWorkplace(id),
+                onManage: () => showWorkplacesSheet(context, ref),
+                isRussian: strings.isRu,
+              ),
+            ),
+          ],
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -1006,6 +1207,15 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
   Widget build(BuildContext context) {
     final data = widget.data;
     final strings = Strings(data.settings.language);
+    final modules = data.settings.featureModules;
+    final activeWorkplaceId = modules.multiWorkplaceEnabled
+        ? data.settings.activeWorkplaceId
+        : null;
+    const finance = FinanceService();
+    final activePayment = finance.paymentForWorkplace(
+      data,
+      activeWorkplaceId,
+    );
     final now = DateTime.now();
     final from = switch (range) {
       0 => now.subtract(const Duration(days: 7)),
@@ -1015,19 +1225,26 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
     final shifts = data.shifts
         .where(
           (item) =>
+              (activeWorkplaceId == null ||
+                  item.workplaceId == activeWorkplaceId) &&
               !item.date.isBefore(DateTime(from.year, from.month, from.day)),
         )
         .toList();
-    final revenue = shifts.fold<int>(0, (sum, item) => sum + item.revenueMinor);
+    final workingShifts = shifts.where((s) => s.kind.isWorking).toList();
+    final revenue = workingShifts.fold<int>(
+      0,
+      (sum, item) => sum + item.revenueMinor,
+    );
     final earnings = shifts.fold<int>(
       0,
       (sum, item) => sum + item.earningsMinor,
     );
-    // Суммарные отработанные часы за период
-    final totalHours = shifts.fold<double>(0.0, (sum, s) {
-      final mins = s.actualEnd.difference(s.actualStart).inMinutes;
-      return sum + (mins < 0 ? 0 : mins / 60.0);
-    });
+    final taxBreakdown = finance.calculateTax(earnings, activePayment);
+    // Суммарные отработанные часы за период (с учётом перерыва)
+    final totalHours = workingShifts.fold<double>(
+      0.0,
+      (sum, s) => sum + s.durationHours,
+    );
     final points = <int, int>{};
     for (final shift in shifts) {
       final int key = switch (range) {
@@ -1081,21 +1298,25 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                 spacing: 12,
                 runSpacing: 12,
                 children: [
-                  if (data.payment.trackRevenue)
+                  if (activePayment.trackRevenue)
                     SizedBox(
                       width: cardWidth,
                       child: _MetricCard(
                         label: strings.revenue,
                         value: money(data, revenue),
                         icon: Icons.point_of_sale_rounded,
+                        hidden: data.settings.privacyHidden,
                       ),
                     ),
                   SizedBox(
-                    width: data.payment.trackRevenue ? cardWidth : constraints.maxWidth,
+                    width: activePayment.trackRevenue
+                        ? cardWidth
+                        : constraints.maxWidth,
                     child: _MetricCard(
                       label: strings.earnings,
                       value: money(data, earnings),
                       icon: Icons.savings_outlined,
+                      hidden: data.settings.privacyHidden,
                     ),
                   ),
                   SizedBox(
@@ -1110,6 +1331,61 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
               );
             },
           ),
+          if (modules.reportsAndTaxEnabled) ...[
+            const SizedBox(height: 16),
+            if (activePayment.taxMode != TaxMode.none) ...[
+              CraftCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.account_balance_outlined,
+                          size: 18,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${strings.taxSettingsTitle} · ${strings.taxModeName(activePayment.taxMode)}',
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    _SummaryLine(
+                      label: strings.grossAmount,
+                      value: money(data, taxBreakdown.grossMinor),
+                      hidden: data.settings.privacyHidden,
+                    ),
+                    const SizedBox(height: 6),
+                    _SummaryLine(
+                      label: strings.taxAmount,
+                      value: money(data, taxBreakdown.taxMinor),
+                      hidden: data.settings.privacyHidden,
+                    ),
+                    const Divider(height: 18),
+                    _SummaryLine(
+                      label: strings.netAmount,
+                      value: money(data, taxBreakdown.netMinor),
+                      emphasized: true,
+                      hidden: data.settings.privacyHidden,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            CraftButton(
+              secondary: true,
+              expand: true,
+              icon: Icons.picture_as_pdf_outlined,
+              label: strings.exportReport,
+              onPressed: () => showReportsSheet(context, ref),
+            ),
+          ],
           const SizedBox(height: 20),
           Card(
             child: Padding(
@@ -1190,7 +1466,10 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   Widget build(BuildContext context) {
     final data = widget.data;
     final strings = Strings(data.settings.language);
+    final modules = data.settings.featureModules;
     final controller = ref.read(appControllerProvider.notifier);
+    final scheme = Theme.of(context).colorScheme;
+    final brightness = Theme.of(context).brightness;
     return _PageScaffold(
       title: strings.profile,
       child: ListView(
@@ -1198,7 +1477,65 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         children: [
           _WorkProfileHeader(data: data, isRussian: strings.isRu),
           const SizedBox(height: 22),
-          _SectionTitle(strings.isRu ? 'Настройки' : 'Settings'),
+          _SectionTitle(strings.appModulesTitle),
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 8),
+            child: Text(
+              strings.appModulesSubtitle,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          _SettingsSwitch(
+            value: modules.reportsAndTaxEnabled,
+            onChanged: (value) => controller.updateFeatureModules(
+              modules.copyWith(reportsAndTaxEnabled: value),
+            ),
+            icon: Icons.picture_as_pdf_outlined,
+            title: strings.moduleReportsAndTax,
+            subtitle: strings.exportReport,
+          ),
+          _SettingsSwitch(
+            value: modules.goalsEnabled,
+            onChanged: (value) => controller.updateFeatureModules(
+              modules.copyWith(goalsEnabled: value),
+            ),
+            icon: Icons.flag_outlined,
+            title: strings.moduleGoals,
+            subtitle: strings.goalsTitle,
+          ),
+          _SettingsSwitch(
+            value: modules.multiWorkplaceEnabled,
+            onChanged: (value) => controller.updateFeatureModules(
+              modules.copyWith(multiWorkplaceEnabled: value),
+            ),
+            icon: Icons.storefront_outlined,
+            title: strings.moduleMultiWorkplace,
+            subtitle: strings.workplacesTitle,
+          ),
+          _SettingsSwitch(
+            value: modules.absencesAndOvertimeEnabled,
+            onChanged: (value) => controller.updateFeatureModules(
+              modules.copyWith(absencesAndOvertimeEnabled: value),
+            ),
+            icon: Icons.timelapse_rounded,
+            title: strings.moduleAbsencesAndOvertime,
+            subtitle: strings.isRu
+                ? 'Больничные, отпуск, перерывы и доплаты'
+                : 'Sick leave, vacation, breaks & bonuses',
+          ),
+          _SettingsSwitch(
+            value: modules.securityAndPrivacyEnabled,
+            onChanged: (value) => controller.updateFeatureModules(
+              modules.copyWith(securityAndPrivacyEnabled: value),
+            ),
+            icon: Icons.shield_outlined,
+            title: strings.moduleSecurityAndPrivacy,
+            subtitle: strings.securityTitle,
+          ),
+          const SizedBox(height: 18),
+          _SectionTitle(strings.isRu ? 'Оформление' : 'Appearance'),
           _SettingsTile(
             icon: Icons.language,
             title: strings.isRu ? 'Язык' : 'Language',
@@ -1213,12 +1550,32 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             subtitle: _themeName(data.settings.themeMode, strings.isRu),
             onTap: () => _selectTheme(context, data, controller),
           ),
-          _SettingsTile(
-            icon: Icons.auto_awesome_rounded,
-            title: strings.isRu ? 'Стиль оформления' : 'Visual style',
-            subtitle: _designStyleName(data.settings.designStyle, strings.isRu),
-            onTap: () => _selectDesignStyle(context, data, controller),
+          const SizedBox(height: 8),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: AppDesignStyle.values.length,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              crossAxisSpacing: 10,
+              mainAxisSpacing: 10,
+              mainAxisExtent: 108,
+            ),
+            itemBuilder: (context, i) {
+              final style = AppDesignStyle.values[i];
+              return StylePreviewTile(
+                style: style,
+                scheme: scheme,
+                brightness: brightness,
+                selected: data.settings.designStyle == style,
+                subtitle: strings.designStyleDescription(style),
+                onTap: () => controller.updateSettings(
+                  data.settings.copyWith(designStyle: style),
+                ),
+              );
+            },
           ),
+          const SizedBox(height: 12),
           _SettingsSwitch(
             value: data.settings.shiftAnimationsEnabled,
             onChanged: (value) => controller.updateSettings(
@@ -1263,8 +1620,92 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                 ? 'Пересчёт смен по фактической выплате'
                 : 'Recalculate shifts from actual payout',
           ),
+          if (modules.securityAndPrivacyEnabled) ...[
+            const SizedBox(height: 18),
+            _SectionTitle(strings.securityTitle),
+            _SettingsSwitch(
+              value: data.settings.privacyHidden,
+              onChanged: (_) => controller.togglePrivacyHidden(),
+              icon: Icons.visibility_off_outlined,
+              title: strings.privacyHiddenLabel,
+              subtitle: strings.isRu
+                  ? 'Маскирует суммы на экранах как •••• ₽'
+                  : 'Masks amounts on screens as •••• ₽',
+            ),
+            _SettingsSwitch(
+              value: data.settings.appLockEnabled,
+              onChanged: (value) async {
+                final lockService = AppLockService();
+                if (value) {
+                  final hasPin = await lockService.hasPin();
+                  if (!hasPin && context.mounted) {
+                    final saved = await showPinSetupDialog(
+                      context,
+                      isRussian: strings.isRu,
+                      lockService: lockService,
+                    );
+                    if (!saved) return;
+                  }
+                }
+                await controller.setAppLockEnabled(value);
+              },
+              icon: Icons.lock_outline_rounded,
+              title: strings.appLockLabel,
+              subtitle: strings.isRu
+                  ? 'Запрашивает 4-значный код при входе'
+                  : 'Requires a 4-digit PIN on launch',
+            ),
+            if (data.settings.appLockEnabled) ...[
+              _SettingsSwitch(
+                value: data.settings.biometricsEnabled,
+                onChanged: controller.setBiometricsEnabled,
+                icon: Icons.fingerprint_rounded,
+                title: strings.biometricsLabel,
+                subtitle: strings.isRu
+                    ? 'Face ID / отпечаток пальца'
+                    : 'Face ID / fingerprint unlock',
+              ),
+              _SettingsTile(
+                icon: Icons.password_rounded,
+                title: strings.setupPinTitle,
+                subtitle: strings.isRu ? 'Изменить PIN-код' : 'Change PIN',
+                onTap: () => showPinSetupDialog(
+                  context,
+                  isRussian: strings.isRu,
+                  lockService: AppLockService(),
+                ),
+              ),
+            ],
+          ],
           const SizedBox(height: 18),
           _SectionTitle(strings.isRu ? 'Работа' : 'Work'),
+          if (modules.multiWorkplaceEnabled)
+            _SettingsTile(
+              icon: Icons.storefront_outlined,
+              title: strings.workplacesTitle,
+              subtitle: strings.isRu
+                  ? '${data.workplaces.length} точек'
+                  : '${data.workplaces.length} workplaces',
+              onTap: () => showWorkplacesSheet(context, ref),
+            ),
+          if (modules.goalsEnabled)
+            _SettingsTile(
+              icon: Icons.flag_outlined,
+              title: strings.goalsTitle,
+              subtitle: strings.isRu
+                  ? '${data.goals.length} целей'
+                  : '${data.goals.length} goals',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const GoalsPage()),
+              ),
+            ),
+          if (modules.reportsAndTaxEnabled)
+            _SettingsTile(
+              icon: Icons.picture_as_pdf_outlined,
+              title: strings.exportReport,
+              subtitle: strings.taxModeName(data.payment.taxMode),
+              onTap: () => showReportsSheet(context, ref),
+            ),
           _SettingsTile(
             icon: Icons.schedule,
             title: strings.isRu ? 'График' : 'Schedule',
@@ -2010,12 +2451,14 @@ class PayoutSummaryCard extends StatelessWidget {
     super.key,
     required this.data,
     required this.onAddPayout,
+    this.workplaceId,
     this.now,
     this.statusOverride,
   });
 
   final AppState data;
   final VoidCallback onAddPayout;
+  final String? workplaceId;
   final DateTime? now;
   final PayoutStatus? statusOverride;
 
@@ -2113,7 +2556,12 @@ class PayoutSummaryCard extends StatelessWidget {
     const finance = FinanceService();
     final status =
         statusOverride ??
-        finance.calculatePayoutStatus(state: data, now: now ?? DateTime.now());
+        finance.calculatePayoutStatus(
+          state: data,
+          now: now ?? DateTime.now(),
+          workplaceId: workplaceId,
+        );
+    final hidden = data.settings.privacyHidden;
     final scheme = Theme.of(context).colorScheme;
     final locale = strings.isRu ? 'ru_RU' : 'en_US';
 
@@ -2157,20 +2605,13 @@ class PayoutSummaryCard extends StatelessWidget {
         ? strings.advance.toLowerCase()
         : strings.salary.toLowerCase();
 
-    return Card(
+    return CraftCard(
       margin: EdgeInsets.zero,
-      elevation: 0,
-      color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
             Row(
               children: [
                 Container(
@@ -2256,8 +2697,9 @@ class PayoutSummaryCard extends StatelessWidget {
                           key: ValueKey(status.earnedSinceLastPayoutMinor),
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerLeft,
-                          child: Text(
+                          child: CraftMoneyText(
                             money(data, status.earnedSinceLastPayoutMinor),
+                            hidden: hidden,
                             maxLines: 1,
                             style: Theme.of(context).textTheme.titleMedium
                                 ?.copyWith(fontWeight: FontWeight.w700),
@@ -2304,8 +2746,9 @@ class PayoutSummaryCard extends StatelessWidget {
                           key: ValueKey(status.estimatedNextPayoutMinor),
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerLeft,
-                          child: Text(
+                          child: CraftMoneyText(
                             money(data, status.estimatedNextPayoutMinor),
+                            hidden: hidden,
                             maxLines: 1,
                             style: Theme.of(context).textTheme.titleMedium
                                 ?.copyWith(
@@ -2323,7 +2766,9 @@ class PayoutSummaryCard extends StatelessWidget {
                           runSpacing: 2,
                           children: [
                             Text(
-                              '+ ${money(data, status.unrecordedPayoutAmountMinor)} $unrecordedKindLabel',
+                              hidden
+                                  ? '+ •••• ₽ $unrecordedKindLabel'
+                                  : '+ ${money(data, status.unrecordedPayoutAmountMinor)} $unrecordedKindLabel',
                               style: Theme.of(context).textTheme.bodySmall
                                   ?.copyWith(
                                     color: scheme.error,
@@ -2390,7 +2835,7 @@ class PayoutSummaryCard extends StatelessWidget {
             if (status.lastPayout != null) ...[
               const SizedBox(height: 12),
               Text(
-                '${strings.isRu ? "Последняя выплата:" : "Last payout:"} ${status.lastPayout!.kind == PayoutKind.advance ? strings.advance : strings.salary} ${money(data, status.lastPayout!.amountMinor)} (${DateFormat.MMMd(locale).format(status.lastPayout!.date)})',
+                '${strings.isRu ? "Последняя выплата:" : "Last payout:"} ${status.lastPayout!.kind == PayoutKind.advance ? strings.advance : strings.salary} ${hidden ? "•••• ₽" : money(data, status.lastPayout!.amountMinor)} (${DateFormat.MMMd(locale).format(status.lastPayout!.date)})',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: scheme.outline,
                   fontStyle: FontStyle.italic,
@@ -2399,7 +2844,6 @@ class PayoutSummaryCard extends StatelessWidget {
             ],
           ],
         ),
-      ),
     );
   }
 }
@@ -2769,6 +3213,34 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
         ? (widget.existing!.customHourlyRateMinor! / 100).toStringAsFixed(2)
         : '',
   );
+  late final TextEditingController breakMinutesCtrl = TextEditingController(
+    text: (widget.existing?.breakMinutes ?? 0) > 0
+        ? widget.existing!.breakMinutes.toString()
+        : '',
+  );
+  late final TextEditingController tipsCtrl = TextEditingController(
+    text: (widget.existing?.tipsMinor ?? 0) > 0
+        ? (widget.existing!.tipsMinor / 100).toStringAsFixed(2)
+        : '',
+  );
+  late final TextEditingController bonusCtrl = TextEditingController(
+    text: (widget.existing?.bonusMinor ?? 0) > 0
+        ? (widget.existing!.bonusMinor / 100).toStringAsFixed(2)
+        : '',
+  );
+  late final TextEditingController penaltyCtrl = TextEditingController(
+    text: (widget.existing?.penaltyMinor ?? 0) > 0
+        ? (widget.existing!.penaltyMinor / 100).toStringAsFixed(2)
+        : '',
+  );
+  late final TextEditingController rateMultiplierCtrl = TextEditingController(
+    text: widget.existing?.rateMultiplier != null
+        ? widget.existing!.rateMultiplier.toString()
+        : '',
+  );
+  late ShiftKind shiftKind = widget.existing?.kind ?? widget.kind;
+  late bool isNightShift = widget.existing?.isNightShift ?? false;
+  late bool isHoliday = widget.existing?.isHoliday ?? false;
   late DateTime start =
       widget.existing?.actualStart ??
       const ScheduleService().startAt(widget.data.schedule, widget.date);
@@ -2784,6 +3256,11 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
     customPercent.addListener(_onFieldChanged);
     customDailyRate.addListener(_onFieldChanged);
     customHourlyRate.addListener(_onFieldChanged);
+    breakMinutesCtrl.addListener(_onFieldChanged);
+    tipsCtrl.addListener(_onFieldChanged);
+    bonusCtrl.addListener(_onFieldChanged);
+    penaltyCtrl.addListener(_onFieldChanged);
+    rateMultiplierCtrl.addListener(_onFieldChanged);
   }
 
   void _onFieldChanged() {
@@ -2796,11 +3273,21 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
     customPercent.removeListener(_onFieldChanged);
     customDailyRate.removeListener(_onFieldChanged);
     customHourlyRate.removeListener(_onFieldChanged);
+    breakMinutesCtrl.removeListener(_onFieldChanged);
+    tipsCtrl.removeListener(_onFieldChanged);
+    bonusCtrl.removeListener(_onFieldChanged);
+    penaltyCtrl.removeListener(_onFieldChanged);
+    rateMultiplierCtrl.removeListener(_onFieldChanged);
     revenue.dispose();
     comment.dispose();
     customPercent.dispose();
     customDailyRate.dispose();
     customHourlyRate.dispose();
+    breakMinutesCtrl.dispose();
+    tipsCtrl.dispose();
+    bonusCtrl.dispose();
+    penaltyCtrl.dispose();
+    rateMultiplierCtrl.dispose();
     super.dispose();
   }
 
@@ -2846,18 +3333,46 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
         : ((num.tryParse(customHourlyRate.text.replaceAll(',', '.')) ?? 0) * 100)
               .round();
 
+    final absencesEnabled =
+        widget.data.settings.featureModules.absencesAndOvertimeEnabled;
+    final parsedBreakMinutes = absencesEnabled
+        ? (int.tryParse(breakMinutesCtrl.text.trim()) ?? 0).clamp(0, 720)
+        : 0;
+    final parsedTipsMinor = absencesEnabled
+        ? ((num.tryParse(tipsCtrl.text.replaceAll(',', '.')) ?? 0) * 100)
+              .round()
+        : 0;
+    final parsedBonusMinor = absencesEnabled
+        ? ((num.tryParse(bonusCtrl.text.replaceAll(',', '.')) ?? 0) * 100)
+              .round()
+        : 0;
+    final parsedPenaltyMinor = absencesEnabled
+        ? ((num.tryParse(penaltyCtrl.text.replaceAll(',', '.')) ?? 0) * 100)
+              .round()
+        : 0;
+    final parsedRateMultiplier = absencesEnabled
+        ? num.tryParse(rateMultiplierCtrl.text.replaceAll(',', '.'))?.toDouble()
+        : null;
     final rawWorkedMinutes = end.difference(start).inMinutes;
-    final workedHours = _computeWorkedHours(start, end);
+    final workedHours = (_computeWorkedHours(start, end) - parsedBreakMinutes / 60.0)
+        .clamp(0.0, 24.0);
     final effectiveEnd = rawWorkedMinutes < 0
         ? end.add(const Duration(days: 1))
         : end;
     final liveEarningsMinor = const FinanceService().earnings(
       revenueMinor: widget.data.payment.trackRevenue ? parsedRevenue : 0,
       payment: widget.data.payment,
+      kind: shiftKind,
       customRevenuePercent: parsedCustomPercent,
       customDailyRateMinor: parsedCustomRate,
       customHourlyRateMinor: parsedCustomHourlyRate,
       workedHours: workedHours,
+      tipsMinor: parsedTipsMinor,
+      bonusMinor: parsedBonusMinor,
+      penaltyMinor: parsedPenaltyMinor,
+      rateMultiplier: parsedRateMultiplier,
+      isNightShift: absencesEnabled && isNightShift,
+      isHoliday: absencesEnabled && isHoliday,
     );
 
     final showRevenueWarning =
@@ -2897,6 +3412,22 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
               strings.isRu ? 'ru_RU' : 'en_US',
             ).format(widget.date),
           ),
+          if (absencesEnabled) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: ShiftKind.values
+                  .map(
+                    (k) => ChoiceChip(
+                      label: Text(strings.shiftKindName(k)),
+                      selected: shiftKind == k,
+                      onSelected: (_) => setState(() => shiftKind = k),
+                    ),
+                  )
+                  .toList(),
+            ),
+          ],
           const SizedBox(height: 16),
           _AdaptiveTimeFields(
             start: _TimeTile(
@@ -3003,6 +3534,78 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
                     suffixText: '₽',
                   ),
                 ),
+                if (absencesEnabled) ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: breakMinutesCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: strings.breakMinutesLabel,
+                      prefixIcon: const Icon(Icons.free_breakfast_outlined),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: rateMultiplierCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: InputDecoration(
+                      labelText: strings.rateMultiplierLabel,
+                      prefixIcon: const Icon(Icons.close_rounded),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: tipsCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: InputDecoration(
+                      labelText: strings.tipsLabel,
+                      prefixIcon: const Icon(Icons.volunteer_activism_outlined),
+                      suffixText: '₽',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: bonusCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: InputDecoration(
+                      labelText: strings.bonusLabel,
+                      prefixIcon: const Icon(Icons.add_circle_outline_rounded),
+                      suffixText: '₽',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: penaltyCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: InputDecoration(
+                      labelText: strings.penaltyLabel,
+                      prefixIcon: const Icon(
+                        Icons.remove_circle_outline_rounded,
+                      ),
+                      suffixText: '₽',
+                    ),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(strings.nightShiftLabel),
+                    value: isNightShift,
+                    onChanged: (v) => setState(() => isNightShift = v),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(strings.holidayShiftLabel),
+                    value: isHoliday,
+                    onChanged: (v) => setState(() => isHoliday = v),
+                  ),
+                ],
               ],
             ),
           ),
@@ -3115,7 +3718,7 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
                   .saveShift(
                     id: widget.existing?.id,
                     date: widget.date,
-                    kind: widget.kind,
+                    kind: shiftKind,
                     start: start,
                     end: effectiveEnd,
                     colleagueIds: people.toList(),
@@ -3126,6 +3729,13 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
                     customHourlyRateMinor: customHourlyRate.text.trim().isEmpty
                         ? null
                         : ((num.tryParse(customHourlyRate.text.replaceAll(',', '.')) ?? 0) * 100).round(),
+                    breakMinutes: parsedBreakMinutes,
+                    tipsMinor: parsedTipsMinor,
+                    bonusMinor: parsedBonusMinor,
+                    penaltyMinor: parsedPenaltyMinor,
+                    rateMultiplier: parsedRateMultiplier,
+                    isNightShift: absencesEnabled && isNightShift,
+                    isHoliday: absencesEnabled && isHoliday,
                   );
               if (context.mounted) Navigator.pop(context);
             },
@@ -3154,31 +3764,36 @@ class _PageScaffold extends StatelessWidget {
   final Widget child;
   final List<Widget>? actions;
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Row(
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.primaryContainer,
-              borderRadius: BorderRadius.circular(12),
+  Widget build(BuildContext context) {
+    final spec = StyleSpec.of(context);
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        title: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.primaryContainer,
+                borderRadius: BorderRadius.circular(spec.innerRadius(8)),
+              ),
+              child: Icon(
+                Icons.local_cafe_rounded,
+                size: 20,
+                color: Theme.of(context).colorScheme.onPrimaryContainer,
+              ),
             ),
-            child: Icon(
-              Icons.local_cafe_rounded,
-              size: 20,
-              color: Theme.of(context).colorScheme.onPrimaryContainer,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(child: Text(title)),
-        ],
+            const SizedBox(width: 12),
+            Expanded(child: Text(title)),
+          ],
+        ),
+        actions: actions,
       ),
-      actions: actions,
-    ),
-    body: child,
-  );
+      body: child,
+    );
+  }
 }
 
 class _HomeGreeting extends StatelessWidget {
@@ -3245,75 +3860,32 @@ class _HeroCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final endColor = Color.lerp(scheme.primary, Colors.black, .22)!;
+    final spec = StyleSpec.of(context);
     return Semantics(
       container: true,
       label: '$title, $subtitle',
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 164),
-        padding: const EdgeInsets.all(22),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [scheme.primary, endColor],
-          ),
-          borderRadius: BorderRadius.circular(28),
-          boxShadow: [
-            BoxShadow(
-              color: scheme.primary.withValues(alpha: .2),
-              blurRadius: 24,
-              offset: const Offset(0, 10),
-            ),
-          ],
-        ),
-        child: Stack(
+      child: CraftCard(
+        elevated: true,
+        backgroundColorOverride: scheme.primary,
+        borderColorOverride: spec.physics == MaterialPhysics.neobrutalism
+            ? spec.borderColor
+            : scheme.primary,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Positioned(
-              right: -14,
-              bottom: -22,
-              child: Icon(
-                Icons.schedule_rounded,
-                size: 126,
-                color: scheme.onPrimary.withValues(alpha: .11),
-              ),
+            CraftPill(
+              label: title,
+              icon: icon,
+              color: scheme.onPrimary.withValues(alpha: 0.16),
+              foregroundColor: scheme.onPrimary,
             ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 7,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.onPrimary.withValues(alpha: .14),
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(icon, size: 18, color: scheme.onPrimary),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          title,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.labelLarge
-                              ?.copyWith(color: scheme.onPrimary),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 30),
-                Text(
-                  subtitle,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.headlineSmall?.copyWith(color: scheme.onPrimary),
-                ),
-              ],
+            const SizedBox(height: 22),
+            Text(
+              subtitle,
+              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                color: scheme.onPrimary,
+                fontFeatures: spec.numericFeatures,
+              ),
             ),
           ],
         ),
@@ -3327,14 +3899,16 @@ class _MetricCard extends StatelessWidget {
     required this.label,
     required this.value,
     required this.icon,
+    this.hidden = false,
   });
   final String label;
   final String value;
   final IconData icon;
+  final bool hidden;
   @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(18),
+  Widget build(BuildContext context) {
+    final spec = StyleSpec.of(context);
+    return CraftCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -3343,7 +3917,7 @@ class _MetricCard extends StatelessWidget {
             height: 38,
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.secondaryContainer,
-              borderRadius: BorderRadius.circular(13),
+              borderRadius: BorderRadius.circular(spec.innerRadius(10)),
             ),
             child: Icon(
               icon,
@@ -3362,12 +3936,16 @@ class _MetricCard extends StatelessWidget {
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text(value, style: Theme.of(context).textTheme.titleLarge),
+            child: CraftMoneyText(
+              value,
+              hidden: hidden,
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
           ),
         ],
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _InlineShiftCompletionForm extends ConsumerStatefulWidget {
@@ -3394,6 +3972,14 @@ class _InlineShiftCompletionFormState
   late final TextEditingController _customPercent = TextEditingController();
   late final TextEditingController _customDailyRate = TextEditingController();
   late final TextEditingController _customHourlyRate = TextEditingController();
+  late final TextEditingController _breakMinutes = TextEditingController();
+  late final TextEditingController _tips = TextEditingController();
+  late final TextEditingController _bonus = TextEditingController();
+  late final TextEditingController _penalty = TextEditingController();
+  late final TextEditingController _rateMultiplier = TextEditingController();
+  late ShiftKind _shiftKind = widget.kind;
+  bool _isNightShift = false;
+  bool _isHoliday = false;
   late DateTime _start = const ScheduleService().startAt(
     widget.data.schedule,
     widget.date,
@@ -3411,6 +3997,11 @@ class _InlineShiftCompletionFormState
     _customPercent.addListener(_onFieldChanged);
     _customDailyRate.addListener(_onFieldChanged);
     _customHourlyRate.addListener(_onFieldChanged);
+    _breakMinutes.addListener(_onFieldChanged);
+    _tips.addListener(_onFieldChanged);
+    _bonus.addListener(_onFieldChanged);
+    _penalty.addListener(_onFieldChanged);
+    _rateMultiplier.addListener(_onFieldChanged);
   }
 
   void _onFieldChanged() {
@@ -3423,11 +4014,21 @@ class _InlineShiftCompletionFormState
     _customPercent.removeListener(_onFieldChanged);
     _customDailyRate.removeListener(_onFieldChanged);
     _customHourlyRate.removeListener(_onFieldChanged);
+    _breakMinutes.removeListener(_onFieldChanged);
+    _tips.removeListener(_onFieldChanged);
+    _bonus.removeListener(_onFieldChanged);
+    _penalty.removeListener(_onFieldChanged);
+    _rateMultiplier.removeListener(_onFieldChanged);
     _revenue.dispose();
     _comment.dispose();
     _customPercent.dispose();
     _customDailyRate.dispose();
     _customHourlyRate.dispose();
+    _breakMinutes.dispose();
+    _tips.dispose();
+    _bonus.dispose();
+    _penalty.dispose();
+    _rateMultiplier.dispose();
     super.dispose();
   }
 
@@ -3483,6 +4084,25 @@ class _InlineShiftCompletionFormState
       );
     }
 
+    final absencesEnabled =
+        widget.data.settings.featureModules.absencesAndOvertimeEnabled;
+    final parsedBreakMinutes = absencesEnabled
+        ? (int.tryParse(_breakMinutes.text.trim()) ?? 0).clamp(0, 720)
+        : 0;
+    final parsedTipsMinor = absencesEnabled
+        ? ((num.tryParse(_tips.text.replaceAll(',', '.')) ?? 0) * 100).round()
+        : 0;
+    final parsedBonusMinor = absencesEnabled
+        ? ((num.tryParse(_bonus.text.replaceAll(',', '.')) ?? 0) * 100).round()
+        : 0;
+    final parsedPenaltyMinor = absencesEnabled
+        ? ((num.tryParse(_penalty.text.replaceAll(',', '.')) ?? 0) * 100)
+              .round()
+        : 0;
+    final parsedRateMultiplier = absencesEnabled
+        ? num.tryParse(_rateMultiplier.text.replaceAll(',', '.'))?.toDouble()
+        : null;
+
     final effectiveEnd = _end.isBefore(_start)
         ? _end.add(const Duration(days: 1))
         : _end;
@@ -3490,7 +4110,7 @@ class _InlineShiftCompletionFormState
         .read(appControllerProvider.notifier)
         .saveShift(
           date: widget.date,
-          kind: widget.kind,
+          kind: _shiftKind,
           start: _start,
           end: effectiveEnd,
           colleagueIds: _colleagueIds.toList(),
@@ -3499,6 +4119,13 @@ class _InlineShiftCompletionFormState
           customRevenuePercent: widget.data.payment.trackRevenue ? percent : null,
           customDailyRateMinor: rate,
           customHourlyRateMinor: hourly,
+          breakMinutes: parsedBreakMinutes,
+          tipsMinor: parsedTipsMinor,
+          bonusMinor: parsedBonusMinor,
+          penaltyMinor: parsedPenaltyMinor,
+          rateMultiplier: parsedRateMultiplier,
+          isNightShift: absencesEnabled && _isNightShift,
+          isHoliday: absencesEnabled && _isHoliday,
         );
   }
 
@@ -3522,14 +4149,40 @@ class _InlineShiftCompletionFormState
                   100)
               .round();
 
-    final cardHours = _computeWorkedHours(_start, _end);
+    final absencesEnabled =
+        widget.data.settings.featureModules.absencesAndOvertimeEnabled;
+    final parsedBreakMinutes = absencesEnabled
+        ? (int.tryParse(_breakMinutes.text.trim()) ?? 0).clamp(0, 720)
+        : 0;
+    final parsedTipsMinor = absencesEnabled
+        ? ((num.tryParse(_tips.text.replaceAll(',', '.')) ?? 0) * 100).round()
+        : 0;
+    final parsedBonusMinor = absencesEnabled
+        ? ((num.tryParse(_bonus.text.replaceAll(',', '.')) ?? 0) * 100).round()
+        : 0;
+    final parsedPenaltyMinor = absencesEnabled
+        ? ((num.tryParse(_penalty.text.replaceAll(',', '.')) ?? 0) * 100)
+              .round()
+        : 0;
+    final parsedRateMultiplier = absencesEnabled
+        ? num.tryParse(_rateMultiplier.text.replaceAll(',', '.'))?.toDouble()
+        : null;
+    final cardHours = (_computeWorkedHours(_start, _end) - parsedBreakMinutes / 60.0)
+        .clamp(0.0, 24.0);
     final liveEarningsMinor = const FinanceService().earnings(
       revenueMinor: widget.data.payment.trackRevenue ? parsedRevenue : 0,
       payment: widget.data.payment,
+      kind: _shiftKind,
       customRevenuePercent: parsedCustomPercent,
       customDailyRateMinor: parsedCustomRate,
       customHourlyRateMinor: parsedCustomHourlyRate,
       workedHours: cardHours,
+      tipsMinor: parsedTipsMinor,
+      bonusMinor: parsedBonusMinor,
+      penaltyMinor: parsedPenaltyMinor,
+      rateMultiplier: parsedRateMultiplier,
+      isNightShift: absencesEnabled && _isNightShift,
+      isHoliday: absencesEnabled && _isHoliday,
     );
 
     final showRevenueWarning =
@@ -3582,6 +4235,22 @@ class _InlineShiftCompletionFormState
               ],
             ),
             const SizedBox(height: 20),
+            if (absencesEnabled) ...[
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: ShiftKind.values
+                    .map(
+                      (k) => ChoiceChip(
+                        label: Text(strings.shiftKindName(k)),
+                        selected: _shiftKind == k,
+                        onSelected: (_) => setState(() => _shiftKind = k),
+                      ),
+                    )
+                    .toList(),
+              ),
+              const SizedBox(height: 16),
+            ],
             _AdaptiveTimeFields(
               start: _TimeTile(
                 label: strings.isRu ? 'Начало' : 'Start',
@@ -3703,6 +4372,80 @@ class _InlineShiftCompletionFormState
                       suffixText: '₽',
                     ),
                   ),
+                  if (absencesEnabled) ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _breakMinutes,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: strings.breakMinutesLabel,
+                        prefixIcon: const Icon(Icons.free_breakfast_outlined),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _rateMultiplier,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: InputDecoration(
+                        labelText: strings.rateMultiplierLabel,
+                        prefixIcon: const Icon(Icons.close_rounded),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _tips,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: InputDecoration(
+                        labelText: strings.tipsLabel,
+                        prefixIcon: const Icon(
+                          Icons.volunteer_activism_outlined,
+                        ),
+                        suffixText: '₽',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _bonus,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: InputDecoration(
+                        labelText: strings.bonusLabel,
+                        prefixIcon: const Icon(Icons.add_circle_outline_rounded),
+                        suffixText: '₽',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _penalty,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: InputDecoration(
+                        labelText: strings.penaltyLabel,
+                        prefixIcon: const Icon(
+                          Icons.remove_circle_outline_rounded,
+                        ),
+                        suffixText: '₽',
+                      ),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(strings.nightShiftLabel),
+                      value: _isNightShift,
+                      onChanged: (v) => setState(() => _isNightShift = v),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(strings.holidayShiftLabel),
+                      value: _isHoliday,
+                      onChanged: (v) => setState(() => _isHoliday = v),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -3929,50 +4672,53 @@ class _SummaryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final strings = Strings(data.settings.language);
     final scheme = Theme.of(context).colorScheme;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: scheme.tertiaryContainer,
-                    borderRadius: BorderRadius.circular(15),
-                  ),
-                  child: Icon(
-                    Icons.check_rounded,
-                    color: scheme.onTertiaryContainer,
-                  ),
+    final spec = StyleSpec.of(context);
+    final hidden = data.settings.privacyHidden;
+    return CraftCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: scheme.tertiaryContainer,
+                  borderRadius: BorderRadius.circular(spec.innerRadius(10)),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    strings.isRu ? 'Смена завершена' : 'Shift completed',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
+                child: Icon(
+                  Icons.check_rounded,
+                  color: scheme.onTertiaryContainer,
                 ),
-              ],
-            ),
-            const SizedBox(height: 20),
-            if (data.payment.trackRevenue) ...[
-              _SummaryLine(
-                label: strings.revenue,
-                value: money(data, shift.revenueMinor),
               ),
-              const Divider(height: 22),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  shift.kind == ShiftKind.scheduled
+                      ? (strings.isRu ? 'Смена завершена' : 'Shift completed')
+                      : strings.shiftKindName(shift.kind),
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
             ],
+          ),
+          const SizedBox(height: 20),
+          if (data.payment.trackRevenue && shift.kind.isWorking) ...[
             _SummaryLine(
-              label: strings.earnings,
-              value: money(data, shift.earningsMinor),
-              emphasized: true,
+              label: strings.revenue,
+              value: money(data, shift.revenueMinor),
+              hidden: hidden,
             ),
+            const Divider(height: 22),
           ],
-        ),
+          _SummaryLine(
+            label: strings.earnings,
+            value: money(data, shift.earningsMinor),
+            emphasized: true,
+            hidden: hidden,
+          ),
+        ],
       ),
     );
   }
@@ -3983,11 +4729,13 @@ class _SummaryLine extends StatelessWidget {
     required this.label,
     required this.value,
     this.emphasized = false,
+    this.hidden = false,
   });
 
   final String label;
   final String value;
   final bool emphasized;
+  final bool hidden;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -4001,8 +4749,9 @@ class _SummaryLine extends StatelessWidget {
         ),
       ),
       const SizedBox(width: 12),
-      Text(
+      CraftMoneyText(
         value,
+        hidden: hidden,
         style: Theme.of(context).textTheme.titleMedium?.copyWith(
           color: emphasized ? Theme.of(context).colorScheme.primary : null,
         ),
@@ -4021,40 +4770,67 @@ class _HistoryRow extends StatelessWidget {
   final AppState data;
   final VoidCallback onTap;
   @override
-  Widget build(BuildContext context) => Card(
-    child: ListTile(
+  Widget build(BuildContext context) {
+    final strings = Strings(data.settings.language);
+    final hidden = data.settings.privacyHidden;
+    final spec = StyleSpec.of(context);
+    return CraftCard(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       onTap: onTap,
-      leading: Container(
-        width: 44,
-        height: 44,
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.secondaryContainer,
-          borderRadius: BorderRadius.circular(15),
-        ),
-        child: Icon(
-          data.payment.trackRevenue ? Icons.payments_outlined : Icons.schedule_rounded,
-          color: Theme.of(context).colorScheme.onSecondaryContainer,
-        ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.secondaryContainer,
+              borderRadius: BorderRadius.circular(spec.innerRadius(10)),
+            ),
+            child: Icon(
+              data.payment.trackRevenue && shift.kind.isWorking
+                  ? Icons.payments_outlined
+                  : Icons.schedule_rounded,
+              color: Theme.of(context).colorScheme.onSecondaryContainer,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  DateFormat.MMMMd(
+                    strings.isRu ? 'ru_RU' : 'en_US',
+                  ).format(shift.date),
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  !shift.kind.isWorking
+                      ? strings.shiftKindName(shift.kind)
+                      : (data.payment.trackRevenue
+                            ? '${strings.revenue}: ${hidden ? "•••• ₽" : money(data, shift.revenueMinor)}'
+                            : strings.hoursLabel(shift.durationHours)),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          CraftMoneyText(
+            money(data, shift.earningsMinor),
+            hidden: hidden,
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+          ),
+        ],
       ),
-      title: Text(
-        DateFormat.MMMMd(
-          Strings(data.settings.language).isRu ? 'ru_RU' : 'en_US',
-        ).format(shift.date),
-      ),
-      subtitle: Text(
-        data.payment.trackRevenue
-            ? '${Strings(data.settings.language).revenue}: ${money(data, shift.revenueMinor)}'
-            : Strings(data.settings.language).hoursLabel(shift.durationHours),
-      ),
-      trailing: Text(
-        money(data, shift.earningsMinor),
-        style: TextStyle(
-          fontWeight: FontWeight.bold,
-          color: Theme.of(context).colorScheme.primary,
-        ),
-      ),
-    ),
-  );
+    );
+  }
 }
 
 class _InfoCard extends StatelessWidget {
@@ -4067,9 +4843,9 @@ class _InfoCard extends StatelessWidget {
   final String title;
   final String text;
   @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(16),
+  Widget build(BuildContext context) {
+    final spec = StyleSpec.of(context);
+    return CraftCard(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -4078,7 +4854,7 @@ class _InfoCard extends StatelessWidget {
             height: 42,
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.primaryContainer,
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(spec.innerRadius(10)),
             ),
             child: Icon(
               icon,
@@ -4098,20 +4874,16 @@ class _InfoCard extends StatelessWidget {
           ),
         ],
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _EmptyCard extends StatelessWidget {
   const _EmptyCard({required this.text});
   final String text;
   @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(20),
-      child: Text(text, textAlign: TextAlign.center),
-    ),
-  );
+  Widget build(BuildContext context) =>
+      CraftCard(child: Text(text, textAlign: TextAlign.center));
 }
 
 class _Avatar extends StatelessWidget {
@@ -4275,7 +5047,7 @@ final Map<String, ThemeData> _cachedThemes = <String, ThemeData>{};
 
 ThemeData _themeForCached(
   AppThemeMode mode, {
-  AppDesignStyle designStyle = AppDesignStyle.none,
+  AppDesignStyle designStyle = AppDesignStyle.swiss,
 }) => _cachedThemes.putIfAbsent(
   '${mode.name}-${designStyle.name}',
   () => AppTheme.forMode(mode, designStyle: designStyle),
@@ -4480,79 +5252,6 @@ Future<void> _selectTheme(
   );
   if (result != null) {
     await controller.updateSettings(data.settings.copyWith(themeMode: result));
-  }
-}
-
-Future<void> _selectDesignStyle(
-  BuildContext context,
-  AppState data,
-  AppController controller,
-) async {
-  final ru = data.settings.language == AppLanguage.russian;
-  final result = await showDialog<AppDesignStyle>(
-    context: context,
-    builder: (context) => SimpleDialog(
-      title: Text(ru ? 'Выберите стиль' : 'Choose a visual style'),
-      children: AppDesignStyle.values
-          .map(
-            (style) => SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, style),
-              child: Row(
-                children: [
-                  _DesignStylePreview(
-                    style: style,
-                    mode: data.settings.themeMode,
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(child: Text(_designStyleName(style, ru))),
-                  if (style == data.settings.designStyle)
-                    const Icon(Icons.check_rounded),
-                ],
-              ),
-            ),
-          )
-          .toList(),
-    ),
-  );
-  if (result != null) {
-    await controller.updateSettings(
-      data.settings.copyWith(designStyle: result),
-    );
-  }
-}
-
-class _DesignStylePreview extends StatelessWidget {
-  const _DesignStylePreview({required this.style, required this.mode});
-
-  final AppDesignStyle style;
-  final AppThemeMode mode;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = _themeForCached(mode, designStyle: style);
-    final colors = [theme.colorScheme.primary, theme.scaffoldBackgroundColor];
-    return Container(
-      width: 48,
-      height: 42,
-      decoration: BoxDecoration(
-        color: colors[1],
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: colors[0].withValues(alpha: .45)),
-      ),
-      child: Center(
-        child: Container(
-          width: 22,
-          height: 22,
-          decoration: BoxDecoration(
-            color: colors[0],
-            shape: BoxShape.circle,
-            boxShadow: [
-              BoxShadow(color: colors[0].withValues(alpha: .28), blurRadius: 8),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 }
 
@@ -5344,14 +6043,4 @@ String _themeName(AppThemeMode mode, bool ru) => switch (mode) {
   AppThemeMode.sakura => ru ? 'Брусника' : 'Berry',
   AppThemeMode.sunset => ru ? 'Терракота' : 'Terracotta',
   AppThemeMode.slate => ru ? 'Индиго' : 'Indigo',
-};
-
-String _designStyleName(AppDesignStyle style, bool ru) => switch (style) {
-  AppDesignStyle.none => ru ? 'Классика' : 'Classic',
-  AppDesignStyle.glass => ru ? 'Стекло' : 'Crystal glass',
-  AppDesignStyle.neon => ru ? 'Контраст' : 'High contrast',
-  AppDesignStyle.minimal => ru ? 'Минимализм' : 'Minimal',
-  AppDesignStyle.neomorphic => ru ? 'Мягкий рельеф' : 'Soft relief',
-  AppDesignStyle.editorial => ru ? 'Журнальный' : 'Editorial',
-  AppDesignStyle.aurora => ru ? 'Аврора' : 'Aurora',
 };

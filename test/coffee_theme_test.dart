@@ -1,4 +1,5 @@
 import 'package:aperture_grafik/core/theme/app_theme.dart';
+import 'package:aperture_grafik/core/theme/style_spec.dart';
 import 'package:aperture_grafik/domain/finance_service.dart';
 import 'package:aperture_grafik/domain/models.dart';
 import 'package:aperture_grafik/presentation/app_shell.dart';
@@ -55,16 +56,16 @@ void main() {
         )
         .toList();
 
-    expect(themes, hasLength(AppDesignStyle.values.length));
+    expect(themes, hasLength(6));
     expect(themes.every((theme) => theme.useMaterial3), isTrue);
     expect(
-      themes.map((theme) => theme.scaffoldBackgroundColor).toSet(),
-      hasLength(AppDesignStyle.values.length),
+      themes.map((theme) => theme.extension<StyleSpec>()?.physics).toSet(),
+      hasLength(6),
     );
     expect(
       AppTheme.forMode(
-        AppThemeMode.standard,
-        designStyle: AppDesignStyle.neon,
+        AppThemeMode.chamber,
+        designStyle: AppDesignStyle.liquidGlass,
       ).brightness,
       Brightness.dark,
     );

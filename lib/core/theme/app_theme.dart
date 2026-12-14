@@ -1,14 +1,16 @@
 import 'package:flutter/material.dart';
 
 import '../../domain/models.dart';
+import 'style_spec.dart';
 
-/// Material 3 design system with independent color palettes and visual styles.
+/// Material 3 + StyleSpec design system with independent color palettes
+/// and 6 physically grounded visual materials.
 class AppTheme {
   const AppTheme._();
 
   static ThemeData forMode(
     AppThemeMode mode, {
-    AppDesignStyle designStyle = AppDesignStyle.none,
+    AppDesignStyle designStyle = AppDesignStyle.swiss,
   }) {
     final palette = switch (mode) {
       AppThemeMode.standard => const _Palette(
@@ -57,138 +59,236 @@ class AppTheme {
         brightness: Brightness.light,
       ),
     };
+
     final generated = ColorScheme.fromSeed(
       seedColor: palette.seed,
       brightness: palette.brightness,
       dynamicSchemeVariant: DynamicSchemeVariant.fidelity,
     );
-    final styled = _applyDesignStyle(generated, palette, designStyle);
-    final scheme = styled.scheme ?? generated;
-    final isDark = styled.brightness == Brightness.dark;
+    final isDark = palette.brightness == Brightness.dark;
+    final spec = StyleSpec.fromDesignStyle(
+      designStyle,
+      generated,
+      palette.brightness,
+    );
+    final scheme = generated.copyWith(
+      surface: spec.surfaceCanvas,
+      surfaceContainerLowest: isDark
+          ? const Color(0xFF0B0F17)
+          : const Color(0xFFFFFFFF),
+      surfaceContainerLow: spec.surfaceCard,
+      surfaceContainer: spec.surfaceElevated,
+    );
+
     final baseTypography = Typography.material2021(
       platform: TargetPlatform.android,
       colorScheme: scheme,
     );
-    final textTheme = (isDark ? baseTypography.white : baseTypography.black)
+    final rawText = (isDark ? baseTypography.white : baseTypography.black)
         .apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface);
+    final textTheme = rawText.copyWith(
+      displaySmall: rawText.displaySmall?.copyWith(
+        fontWeight: spec.headingWeight,
+        letterSpacing: spec.displayTracking * 1.2,
+        fontFeatures: spec.numericFeatures,
+        height: 1.1,
+      ),
+      headlineMedium: rawText.headlineMedium?.copyWith(
+        fontWeight: spec.headingWeight,
+        letterSpacing: spec.displayTracking,
+        fontFeatures: spec.numericFeatures,
+        height: 1.15,
+      ),
+      headlineSmall: rawText.headlineSmall?.copyWith(
+        fontWeight: spec.headingWeight,
+        letterSpacing: spec.displayTracking * 0.75,
+        fontFeatures: spec.numericFeatures,
+        height: 1.2,
+      ),
+      titleLarge: rawText.titleLarge?.copyWith(
+        fontWeight: spec.headingWeight,
+        letterSpacing: spec.displayTracking * 0.4,
+        fontFeatures: spec.numericFeatures,
+      ),
+      titleMedium: rawText.titleMedium?.copyWith(
+        fontWeight: FontWeight.w700,
+        fontFeatures: spec.numericFeatures,
+      ),
+      titleSmall: rawText.titleSmall?.copyWith(
+        fontWeight: FontWeight.w700,
+        fontFeatures: spec.numericFeatures,
+      ),
+      labelLarge: rawText.labelLarge?.copyWith(
+        fontWeight: FontWeight.w700,
+        letterSpacing: spec.monoLabels ? 0.25 : 0,
+        fontFeatures: spec.numericFeatures,
+      ),
+      labelMedium: rawText.labelMedium?.copyWith(
+        letterSpacing: spec.monoLabels ? 0.35 : 0.1,
+        fontFeatures: spec.numericFeatures,
+      ),
+      bodyLarge: rawText.bodyLarge?.copyWith(
+        height: 1.45,
+        fontFeatures: spec.numericFeatures,
+      ),
+      bodyMedium: rawText.bodyMedium?.copyWith(
+        height: 1.4,
+        fontFeatures: spec.numericFeatures,
+      ),
+      bodySmall: rawText.bodySmall?.copyWith(
+        height: 1.35,
+        fontFeatures: spec.numericFeatures,
+      ),
+    );
+
+    final outerShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(spec.outerRadius),
+      side: spec.borderWidth > 0
+          ? BorderSide(color: spec.borderColor, width: spec.borderWidth)
+          : BorderSide.none,
+    );
+    final controlShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(spec.controlRadius),
+    );
+    final pillShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(spec.pillRadius),
+    );
+    final sheetRadius = BorderRadius.vertical(
+      top: Radius.circular(spec.outerRadius + 4),
+    );
 
     return ThemeData(
       useMaterial3: true,
-      brightness: styled.brightness,
+      brightness: palette.brightness,
       colorScheme: scheme,
-      scaffoldBackgroundColor: styled.surface,
-      dividerColor: scheme.outlineVariant.withValues(alpha: .62),
-      visualDensity: VisualDensity.standard,
-      textTheme: textTheme.copyWith(
-        headlineSmall: textTheme.headlineSmall?.copyWith(
-          fontWeight: FontWeight.w800,
-          letterSpacing: -.4,
-        ),
-        titleLarge: textTheme.titleLarge?.copyWith(
-          fontWeight: FontWeight.w800,
-          letterSpacing: -.2,
-        ),
-        titleMedium: textTheme.titleMedium?.copyWith(
-          fontWeight: FontWeight.w700,
-        ),
-        titleSmall: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-        labelLarge: textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
-        bodyLarge: textTheme.bodyLarge?.copyWith(height: 1.45),
-        bodyMedium: textTheme.bodyMedium?.copyWith(height: 1.4),
+      scaffoldBackgroundColor: spec.surfaceCanvas,
+      dividerColor: spec.borderColor.withValues(alpha: isDark ? 0.35 : 0.55),
+      visualDensity: VisualDensity(
+        horizontal: (spec.densityScale - 1.0) * 2.0,
+        vertical: (spec.densityScale - 1.0) * 2.0,
       ),
+      extensions: [spec],
+      textTheme: textTheme,
       cardTheme: CardThemeData(
-        elevation: styled.cardElevation,
-        shadowColor: Colors.black.withValues(alpha: .08),
+        elevation: 0,
+        shadowColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
-        color: styled.cardColor,
-        margin: const EdgeInsets.symmetric(vertical: 6),
+        color: spec.surfaceCard,
+        margin: EdgeInsets.symmetric(vertical: spec.elementGap * 0.5),
         clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(styled.cardRadius),
-          side: BorderSide(color: styled.cardBorder),
-        ),
+        shape: outerShape,
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: isDark
-            ? scheme.surfaceContainerHighest
-            : scheme.surfaceContainerLowest,
+        fillColor: spec.surfaceElevated,
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: 18,
-          vertical: 18,
+          horizontal: 16,
+          vertical: 16,
         ),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(color: scheme.outlineVariant),
+          borderRadius: BorderRadius.circular(spec.controlRadius),
+          borderSide: BorderSide(
+            color: spec.borderColor,
+            width: spec.borderWidth > 0 ? spec.borderWidth : 1,
+          ),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(color: scheme.outlineVariant),
+          borderRadius: BorderRadius.circular(spec.controlRadius),
+          borderSide: BorderSide(
+            color: spec.borderColor,
+            width: spec.borderWidth > 0 ? spec.borderWidth : 1,
+          ),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(color: scheme.primary, width: 2),
+          borderRadius: BorderRadius.circular(spec.controlRadius),
+          borderSide: BorderSide(
+            color: scheme.primary,
+            width: spec.physics == MaterialPhysics.neobrutalism ? 2.5 : 1.8,
+          ),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: const Size(64, 56),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-          textStyle: const TextStyle(fontWeight: FontWeight.w700),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
+          minimumSize: const Size(64, 52),
+          elevation: 0,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          textStyle: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontFeatures: spec.numericFeatures,
+          ),
+          shape: controlShape.copyWith(
+            side: spec.physics == MaterialPhysics.neobrutalism
+                ? BorderSide(color: spec.borderColor, width: spec.borderWidth)
+                : BorderSide.none,
           ),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size(64, 56),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-          textStyle: const TextStyle(fontWeight: FontWeight.w700),
-          side: BorderSide(color: scheme.outlineVariant),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
+          minimumSize: const Size(64, 52),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          textStyle: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontFeatures: spec.numericFeatures,
           ),
+          side: BorderSide(
+            color: spec.borderWidth > 0
+                ? spec.borderColor
+                : scheme.outlineVariant,
+            width: spec.borderWidth > 0 ? spec.borderWidth : 1,
+          ),
+          shape: controlShape,
         ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           minimumSize: const Size(48, 48),
-          textStyle: const TextStyle(fontWeight: FontWeight.w700),
+          shape: controlShape,
+          textStyle: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontFeatures: spec.numericFeatures,
+          ),
         ),
       ),
       iconButtonTheme: IconButtonThemeData(
-        style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+        style: IconButton.styleFrom(
+          minimumSize: const Size(48, 48),
+          shape: controlShape,
+        ),
       ),
       chipTheme: ChipThemeData(
-        backgroundColor: scheme.surfaceContainer,
+        backgroundColor: spec.surfaceElevated,
         selectedColor: scheme.primaryContainer,
-        side: BorderSide(color: scheme.outlineVariant),
-        labelStyle: TextStyle(color: scheme.onSurface),
-        secondaryLabelStyle: TextStyle(color: scheme.onPrimaryContainer),
+        side: spec.borderWidth > 0
+            ? BorderSide(color: spec.borderColor, width: spec.borderWidth)
+            : BorderSide.none,
+        labelStyle: TextStyle(
+          color: scheme.onSurface,
+          fontFeatures: spec.numericFeatures,
+        ),
+        secondaryLabelStyle: TextStyle(
+          color: scheme.onPrimaryContainer,
+          fontFeatures: spec.numericFeatures,
+        ),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        shape: const StadiumBorder(),
+        shape: pillShape,
       ),
       listTileTheme: ListTileThemeData(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
-        minVerticalPadding: 10,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        minVerticalPadding: 8,
         iconColor: scheme.primary,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        shape: controlShape,
       ),
       navigationBarTheme: NavigationBarThemeData(
-        height: 76,
+        height: 72,
         elevation: 0,
-        backgroundColor: isDark
-            ? scheme.surfaceContainer
-            : scheme.surfaceContainerLowest,
+        backgroundColor: spec.surfaceOverlay,
         surfaceTintColor: Colors.transparent,
         indicatorColor: scheme.primaryContainer,
-        indicatorShape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-        ),
+        indicatorShape: controlShape,
         iconTheme: WidgetStateProperty.resolveWith((states) {
           return IconThemeData(
-            size: 25,
+            size: 24,
             color: states.contains(WidgetState.selected)
                 ? scheme.onPrimaryContainer
                 : scheme.onSurfaceVariant,
@@ -197,6 +297,7 @@ class AppTheme {
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           return TextStyle(
             fontSize: 12,
+            letterSpacing: spec.monoLabels ? 0.2 : 0,
             fontWeight: states.contains(WidgetState.selected)
                 ? FontWeight.w800
                 : FontWeight.w600,
@@ -209,205 +310,53 @@ class AppTheme {
       appBarTheme: AppBarTheme(
         elevation: 0,
         scrolledUnderElevation: 0,
-        toolbarHeight: 68,
-        backgroundColor: styled.surface,
+        toolbarHeight: 64,
+        backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         centerTitle: false,
         titleSpacing: 20,
         titleTextStyle: TextStyle(
           color: scheme.onSurface,
-          fontSize: 24,
-          fontWeight: FontWeight.w800,
-          letterSpacing: -.5,
+          fontSize: 22,
+          fontWeight: spec.headingWeight,
+          letterSpacing: spec.displayTracking * 0.65,
+          fontFeatures: spec.numericFeatures,
         ),
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
         style: ButtonStyle(
           minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
-          textStyle: const WidgetStatePropertyAll(
-            TextStyle(fontWeight: FontWeight.w700),
+          textStyle: WidgetStatePropertyAll(
+            TextStyle(
+              fontWeight: FontWeight.w700,
+              fontFeatures: spec.numericFeatures,
+            ),
           ),
-          shape: WidgetStatePropertyAll(
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          ),
+          shape: WidgetStatePropertyAll(controlShape),
         ),
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: scheme.surface,
+        backgroundColor: spec.surfaceOverlay,
         surfaceTintColor: Colors.transparent,
         showDragHandle: true,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: sheetRadius),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: scheme.surfaceContainerLow,
+        backgroundColor: spec.surfaceOverlay,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        shape: outerShape,
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         backgroundColor: scheme.inverseSurface,
-        contentTextStyle: TextStyle(color: scheme.onInverseSurface),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        contentTextStyle: TextStyle(
+          color: scheme.onInverseSurface,
+          fontFeatures: spec.numericFeatures,
+        ),
+        shape: controlShape,
       ),
     );
   }
-
-  static _StyledPalette _applyDesignStyle(
-    ColorScheme base,
-    _Palette palette,
-    AppDesignStyle style,
-  ) {
-    final dark = palette.brightness == Brightness.dark;
-    final tintedSurface = Color.alphaBlend(
-      base.primary.withValues(alpha: dark ? .07 : .035),
-      palette.surface,
-    );
-    switch (style) {
-      case AppDesignStyle.none:
-        return _StyledPalette(
-          scheme: base.copyWith(surface: palette.surface),
-          brightness: palette.brightness,
-          surface: palette.surface,
-          cardColor: dark
-              ? base.surfaceContainerHigh
-              : base.surfaceContainerLowest,
-          cardBorder: base.outlineVariant.withValues(alpha: dark ? .42 : .7),
-          cardElevation: dark ? 0 : 1,
-        );
-      case AppDesignStyle.glass:
-        return _StyledPalette(
-          scheme: base.copyWith(surface: tintedSurface),
-          brightness: palette.brightness,
-          surface: tintedSurface,
-          cardColor: Color.alphaBlend(
-            Colors.white.withValues(alpha: dark ? .045 : .64),
-            dark ? base.surfaceContainerHigh : tintedSurface,
-          ),
-          cardBorder: base.primary.withValues(alpha: dark ? .3 : .24),
-          cardElevation: dark ? 1 : 3,
-        );
-      case AppDesignStyle.neon:
-        const surface = Color(0xFF0D1220);
-        final neonScheme = ColorScheme.fromSeed(
-          seedColor: palette.seed,
-          brightness: Brightness.dark,
-          surface: surface,
-          dynamicSchemeVariant: DynamicSchemeVariant.fidelity,
-        );
-        return _StyledPalette(
-          scheme: neonScheme.copyWith(
-            surface: surface,
-            secondary: neonScheme.secondary,
-          ),
-          brightness: Brightness.dark,
-          surface: surface,
-          cardColor: const Color(0xFF151D2D),
-          cardBorder: neonScheme.primary.withValues(alpha: .52),
-          cardElevation: 0,
-        );
-      case AppDesignStyle.minimal:
-        final minimalSurface = dark
-            ? palette.surface
-            : Color.alphaBlend(
-                const Color(0xFF667085).withValues(alpha: .035),
-                palette.surface,
-              );
-        return _StyledPalette(
-          scheme: base.copyWith(surface: minimalSurface),
-          brightness: palette.brightness,
-          surface: minimalSurface,
-          cardColor: dark ? base.surfaceContainerLow : Colors.white,
-          cardBorder: base.outlineVariant.withValues(alpha: dark ? .22 : .42),
-          cardElevation: 0,
-        );
-      case AppDesignStyle.neomorphic:
-        final reliefSurface = dark
-            ? Color.alphaBlend(
-                Colors.white.withValues(alpha: .035),
-                palette.surface,
-              )
-            : Color.alphaBlend(
-                const Color(0xFF8E7966).withValues(alpha: .055),
-                palette.surface,
-              );
-        return _StyledPalette(
-          scheme: base.copyWith(surface: reliefSurface),
-          brightness: palette.brightness,
-          surface: reliefSurface,
-          cardColor: dark
-              ? Color.alphaBlend(
-                  Colors.white.withValues(alpha: .055),
-                  reliefSurface,
-                )
-              : Color.alphaBlend(
-                  Colors.white.withValues(alpha: .62),
-                  reliefSurface,
-                ),
-          cardBorder: Colors.transparent,
-          cardElevation: dark ? 2 : 5,
-        );
-      case AppDesignStyle.editorial:
-        final paperSurface = dark
-            ? tintedSurface
-            : Color.alphaBlend(
-                const Color(0xFFF1E6D4).withValues(alpha: .28),
-                palette.surface,
-              );
-        return _StyledPalette(
-          scheme: base.copyWith(surface: paperSurface),
-          brightness: palette.brightness,
-          surface: paperSurface,
-          cardColor: dark ? base.surfaceContainerLow : const Color(0xFFFFFEFC),
-          cardBorder: base.primary.withValues(alpha: dark ? .28 : .2),
-          cardElevation: 0,
-          cardRadius: 14,
-        );
-      case AppDesignStyle.aurora:
-        final hsl = HSLColor.fromColor(base.secondary);
-        final complementary = hsl
-            .withHue((hsl.hue + 86) % 360)
-            .withSaturation((hsl.saturation * .88).clamp(.25, .8))
-            .toColor();
-        final auroraSurface = Color.alphaBlend(
-          complementary.withValues(alpha: dark ? .08 : .045),
-          tintedSurface,
-        );
-        return _StyledPalette(
-          scheme: base.copyWith(
-            surface: auroraSurface,
-            secondary: complementary,
-          ),
-          brightness: palette.brightness,
-          surface: auroraSurface,
-          cardColor: dark ? base.surfaceContainerHigh : Colors.white,
-          cardBorder: complementary.withValues(alpha: dark ? .34 : .3),
-          cardElevation: dark ? 1 : 2,
-          cardRadius: 28,
-        );
-    }
-  }
-}
-
-class _StyledPalette {
-  const _StyledPalette({
-    required this.scheme,
-    required this.brightness,
-    required this.surface,
-    required this.cardColor,
-    required this.cardBorder,
-    required this.cardElevation,
-    this.cardRadius = 24,
-  });
-
-  final ColorScheme? scheme;
-  final Brightness brightness;
-  final Color surface;
-  final Color cardColor;
-  final Color cardBorder;
-  final double cardElevation;
-  final double cardRadius;
 }
 
 class _Palette {

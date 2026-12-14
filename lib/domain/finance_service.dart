@@ -1,4 +1,35 @@
 import 'models.dart';
+import 'schedule_service.dart';
+
+class TaxBreakdown {
+  const TaxBreakdown({
+    required this.grossMinor,
+    required this.taxMinor,
+    required this.netMinor,
+  });
+
+  final int grossMinor;
+  final int taxMinor;
+  final int netMinor;
+}
+
+class GoalProgress {
+  const GoalProgress({
+    required this.savedMinor,
+    required this.remainingMinor,
+    required this.percent,
+    required this.remainingShifts,
+    required this.neededPerShiftMinor,
+    required this.isCompleted,
+  });
+
+  final int savedMinor;
+  final int remainingMinor;
+  final double percent;
+  final int remainingShifts;
+  final int neededPerShiftMinor;
+  final bool isCompleted;
+}
 
 class PayoutStatus {
   const PayoutStatus({
@@ -59,15 +90,31 @@ class FinanceService {
   int earnings({
     required int revenueMinor,
     required PaymentSettings payment,
+    ShiftKind kind = ShiftKind.scheduled,
     double? customRevenuePercent,
     int? customDailyRateMinor,
     int? customHourlyRateMinor,
     int? manualEarningsMinor,
     double? workedHours,
+    int tipsMinor = 0,
+    int bonusMinor = 0,
+    int penaltyMinor = 0,
+    double? rateMultiplier,
+    bool isNightShift = false,
+    bool isHoliday = false,
   }) {
+    final cleanTips = tipsMinor < 0 ? 0 : tipsMinor;
+    final cleanBonus = bonusMinor < 0 ? 0 : bonusMinor;
+    final cleanPenalty = penaltyMinor < 0 ? 0 : penaltyMinor;
+
     if (manualEarningsMinor != null) {
       return manualEarningsMinor;
     }
+    if (!kind.isWorking) {
+      final total = cleanTips + cleanBonus - cleanPenalty;
+      return total < 0 ? 0 : total;
+    }
+
     final rawHours = workedHours ?? 0.0;
     final hours = rawHours < 0 ? 0.0 : rawHours;
     final effectiveRevenueMinor = revenueMinor < 0 ? 0 : revenueMinor;
@@ -76,25 +123,160 @@ class FinanceService {
     final int effectiveDailyRate =
         customDailyRateMinor ?? payment.dailyRateMinor;
 
-    final int baseRate;
+    int baseRate;
     switch (payment.salaryMode) {
       case SalaryCalculationMode.hourly:
-        baseRate = (hours * effectiveHourlyRate).round();
+        final threshold = payment.overtimeThresholdHours;
+        if (threshold != null && threshold > 0 && hours > threshold) {
+          baseRate = (threshold * effectiveHourlyRate +
+                  (hours - threshold) *
+                      effectiveHourlyRate *
+                      payment.overtimeMultiplier)
+              .round();
+        } else {
+          baseRate = (hours * effectiveHourlyRate).round();
+        }
         break;
       case SalaryCalculationMode.combined:
-        baseRate = effectiveDailyRate + (hours * effectiveHourlyRate).round();
+        final threshold = payment.overtimeThresholdHours;
+        final hourlyPart =
+            (threshold != null && threshold > 0 && hours > threshold)
+                ? (threshold * effectiveHourlyRate +
+                        (hours - threshold) *
+                            effectiveHourlyRate *
+                            payment.overtimeMultiplier)
+                    .round()
+                : (hours * effectiveHourlyRate).round();
+        baseRate = effectiveDailyRate + hourlyPart;
         break;
       case SalaryCalculationMode.daily:
         baseRate = effectiveDailyRate;
         break;
     }
 
-    if (!payment.trackRevenue) {
-      return baseRate;
+    final double multiplier = rateMultiplier != null && rateMultiplier > 0
+        ? rateMultiplier
+        : (isHoliday ? payment.holidayMultiplier : 1.0);
+    if (multiplier != 1.0) {
+      baseRate = (baseRate * multiplier).round();
+    }
+    if (isNightShift && payment.nightBonusPercent > 0) {
+      baseRate = (baseRate * (1.0 + payment.nightBonusPercent / 100.0)).round();
     }
 
-    final percent = customRevenuePercent ?? payment.revenuePercent;
-    return baseRate + (effectiveRevenueMinor * percent / 100).round();
+    final int revenuePart;
+    if (!payment.trackRevenue) {
+      revenuePart = 0;
+    } else {
+      final percent = customRevenuePercent ?? payment.revenuePercent;
+      revenuePart = (effectiveRevenueMinor * percent / 100).round();
+    }
+
+    final total = baseRate + revenuePart + cleanTips + cleanBonus - cleanPenalty;
+    return total < 0 ? 0 : total;
+  }
+
+  TaxBreakdown calculateTax(int grossMinor, PaymentSettings payment) {
+    final safeGross = grossMinor < 0 ? 0 : grossMinor;
+    final taxRate = payment.effectiveTaxPercent / 100.0;
+    if (taxRate <= 0) {
+      return TaxBreakdown(
+        grossMinor: safeGross,
+        taxMinor: 0,
+        netMinor: safeGross,
+      );
+    }
+    if (payment.pricesAreNet) {
+      final denom = 1.0 - taxRate;
+      final gross = denom > 0 ? (safeGross / denom).round() : safeGross;
+      final tax = gross - safeGross;
+      return TaxBreakdown(
+        grossMinor: gross,
+        taxMinor: tax < 0 ? 0 : tax,
+        netMinor: safeGross,
+      );
+    } else {
+      final tax = (safeGross * taxRate).round();
+      final net = safeGross - tax;
+      return TaxBreakdown(
+        grossMinor: safeGross,
+        taxMinor: tax,
+        netMinor: net < 0 ? 0 : net,
+      );
+    }
+  }
+
+  PaymentSettings paymentForWorkplace(AppState state, String? workplaceId) {
+    if (workplaceId == null) return state.payment;
+    for (final wp in state.workplaces) {
+      if (wp.id == workplaceId) return wp.payment;
+    }
+    return state.payment;
+  }
+
+  Schedule scheduleForWorkplace(AppState state, String? workplaceId) {
+    if (workplaceId == null) return state.schedule;
+    for (final wp in state.workplaces) {
+      if (wp.id == workplaceId) return wp.schedule;
+    }
+    return state.schedule;
+  }
+
+  GoalProgress calculateGoalProgress(
+    FinancialGoal goal,
+    AppState state,
+    DateTime now,
+  ) {
+    final today = _day(now);
+    final deadline = _day(goal.deadline);
+    final created = _day(goal.createdAt);
+    final startDate = created.isAfter(today) ? today : created;
+
+    final savedMinor = state.shifts
+        .where((s) {
+          if (goal.workplaceId != null && s.workplaceId != goal.workplaceId) {
+            return false;
+          }
+          final d = _day(s.date);
+          return !d.isBefore(startDate) &&
+              !d.isAfter(today) &&
+              !d.isAfter(deadline);
+        })
+        .fold<int>(0, (sum, s) => sum + s.earningsMinor);
+
+    final target = goal.targetMinor < 0 ? 0 : goal.targetMinor;
+    final remaining = (target - savedMinor).clamp(0, target);
+    final double percent = target > 0
+        ? (savedMinor / target).clamp(0.0, 1.0)
+        : 1.0;
+
+    final schedule = scheduleForWorkplace(state, goal.workplaceId);
+    const scheduleService = ScheduleService();
+    var remainingShifts = 0;
+    if (!deadline.isBefore(today)) {
+      var cursor = today.add(const Duration(days: 1));
+      while (!cursor.isAfter(deadline)) {
+        if (scheduleService.isWorkDay(schedule, cursor)) {
+          remainingShifts++;
+        }
+        cursor = cursor.add(const Duration(days: 1));
+      }
+    }
+
+    final neededPerShiftMinor = remaining <= 0
+        ? 0
+        : (remainingShifts > 0
+              ? (remaining / remainingShifts).ceil()
+              : remaining);
+
+    return GoalProgress(
+      savedMinor: savedMinor,
+      remainingMinor: remaining,
+      percent: percent,
+      remainingShifts: remainingShifts,
+      neededPerShiftMinor: neededPerShiftMinor,
+      isCompleted: target > 0 ? savedMinor >= target : true,
+    );
   }
 
   DateTime _resolveDate(int year, int month, int targetDay) {
@@ -108,20 +290,27 @@ class FinanceService {
   bool _sameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
 
-  /// Суммирует отработанные часы по списку смен.
+  /// Суммирует отработанные часы по списку рабочих смен (с учётом перерывов).
   double _totalHours(List<Shift> shifts) {
     return shifts.fold<double>(0.0, (sum, s) {
-      final minutes = s.actualEnd.difference(s.actualStart).inMinutes;
-      return sum + (minutes < 0 ? 0 : minutes / 60.0);
+      if (!s.kind.isWorking) return sum;
+      return sum + s.durationHours;
     });
   }
 
   PayoutStatus calculatePayoutStatus({
     required AppState state,
     required DateTime now,
+    String? workplaceId,
   }) {
     final today = DateTime(now.year, now.month, now.day);
-    final payment = state.payment;
+    final payment = paymentForWorkplace(state, workplaceId);
+    final scopedShifts = workplaceId == null
+        ? state.shifts
+        : state.shifts.where((s) => s.workplaceId == workplaceId).toList();
+    final scopedPayouts = workplaceId == null
+        ? state.payouts
+        : state.payouts.where((p) => p.workplaceId == workplaceId).toList();
 
     // Кандидаты на выплату: -1..+2 месяца
     final candidates = <({DateTime date, PayoutKind kind})>[];
@@ -143,7 +332,7 @@ class FinanceService {
       (c) {
         if (c.date.isBefore(today)) return false;
         final candidateMonth = _candidateAccrualMonth(c.date, c.kind, payment);
-        return !state.payouts.any((p) {
+        return !scopedPayouts.any((p) {
           if (p.kind != c.kind) return false;
           if (_sameDay(p.date, c.date)) return true;
           final payoutMonth = _candidateAccrualMonth(p.date, p.kind, payment);
@@ -165,7 +354,7 @@ class FinanceService {
         : _calendarDaysBetween(today, nextDate);
 
     // Последняя зафиксированная выплата (с детерминированным tie-breaker)
-    final sortedPayouts = [...state.payouts]
+    final sortedPayouts = [...scopedPayouts]
       ..sort((a, b) {
         final byDate = b.date.compareTo(a.date);
         if (byDate != 0) return byDate;
@@ -189,7 +378,7 @@ class FinanceService {
       baselineDate = DateTime(today.year, today.month, 1);
     }
 
-    final shiftsSince = state.shifts.where((s) {
+    final shiftsSince = scopedShifts.where((s) {
       final d = _day(s.date);
       // A payout recorded for the same day must not discard that day's shift.
       return !d.isBefore(baselineDate);
@@ -209,7 +398,7 @@ class FinanceService {
       advanceDay: payment.advanceDay,
       salaryDay: payment.salaryDay,
     );
-    final advanceMonthShifts = state.shifts.where((shift) {
+    final advanceMonthShifts = scopedShifts.where((shift) {
       final d = _day(shift.date);
       return d.year == advanceMonth.year &&
           d.month == advanceMonth.month &&
@@ -224,7 +413,7 @@ class FinanceService {
       nextDate.month - (isLateMonthAdvance ? 1 : 0),
       1,
     );
-    final salaryMonthShifts = state.shifts.where((shift) {
+    final salaryMonthShifts = scopedShifts.where((shift) {
       final d = _day(shift.date);
       return d.year == salaryMonth.year &&
           d.month == salaryMonth.month &&
@@ -235,7 +424,7 @@ class FinanceService {
       (sum, shift) => sum + shift.earningsMinor,
     );
     final salaryMonthHours = _totalHours(salaryMonthShifts);
-    final advancesInSalaryMonth = state.payouts
+    final advancesInSalaryMonth = scopedPayouts
         .where((payout) {
           if (payout.kind != PayoutKind.advance) return false;
           final accrual = advanceAccrualMonth(
@@ -280,7 +469,7 @@ class FinanceService {
               payment.salaryDay,
             )
           : _resolveDate(prevMonth.year, prevMonth.month, payment.salaryDay);
-      final hasRecordedSalaryForPrevMonth = state.payouts.any((payout) {
+      final hasRecordedSalaryForPrevMonth = scopedPayouts.any((payout) {
         if (payout.kind != PayoutKind.salary) return false;
         final accrual = _candidateAccrualMonth(
           payout.date,
@@ -293,7 +482,7 @@ class FinanceService {
 
       if (!hasRecordedSalaryForPrevMonth &&
           !resolvedPrevSalaryDate.isAfter(today)) {
-        final prevMonthShifts = state.shifts.where((shift) {
+        final prevMonthShifts = scopedShifts.where((shift) {
           final d = _day(shift.date);
           return d.year == prevMonth.year &&
               d.month == prevMonth.month &&
@@ -303,7 +492,7 @@ class FinanceService {
           0,
           (sum, shift) => sum + shift.earningsMinor,
         );
-        final prevMonthAdvances = state.payouts
+        final prevMonthAdvances = scopedPayouts
             .where((payout) {
               if (payout.kind != PayoutKind.advance) return false;
               final accrual = advanceAccrualMonth(
@@ -330,7 +519,7 @@ class FinanceService {
         }
       }
     } else {
-      final hasRecordedAdvanceForMonth = state.payouts.any((payout) {
+      final hasRecordedAdvanceForMonth = scopedPayouts.any((payout) {
         if (payout.kind != PayoutKind.advance) return false;
         final accrual = advanceAccrualMonth(
           payout.date,

@@ -142,20 +142,149 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     final now = DateTime.now();
     final restoredShifts = _data.shifts.map((shift) {
       if (shift.manualEarningsMinor != null) return shift;
+      final payment = _finance.paymentForWorkplace(_data, shift.workplaceId);
       return shift.copyWith(
         earningsMinor: _finance.earnings(
-          revenueMinor: _data.payment.trackRevenue ? shift.revenueMinor : 0,
-          payment: _data.payment,
+          revenueMinor: payment.trackRevenue ? shift.revenueMinor : 0,
+          payment: payment,
+          kind: shift.kind,
           customRevenuePercent: shift.customRevenuePercent,
           customDailyRateMinor: shift.customDailyRateMinor,
           customHourlyRateMinor: shift.customHourlyRateMinor,
           workedHours: shift.durationHours,
+          tipsMinor: shift.tipsMinor,
+          bonusMinor: shift.bonusMinor,
+          penaltyMinor: shift.penaltyMinor,
+          rateMultiplier: shift.rateMultiplier,
+          isNightShift: shift.isNightShift,
+          isHoliday: shift.isHoliday,
         ),
         updatedAt: now,
         clearAdaptiveEarningsOriginal: true,
       );
     }).toList();
     await _save(_data.copyWith(settings: settings, shifts: restoredShifts));
+  }
+
+  Future<void> updateFeatureModules(FeatureModules modules) async {
+    if (!state.hasValue) return;
+    await _save(
+      _data.copyWith(
+        settings: _data.settings.copyWith(featureModules: modules),
+      ),
+    );
+  }
+
+  Future<void> togglePrivacyHidden() async {
+    if (!state.hasValue) return;
+    await _save(
+      _data.copyWith(
+        settings: _data.settings.copyWith(
+          privacyHidden: !_data.settings.privacyHidden,
+        ),
+      ),
+    );
+  }
+
+  Future<void> setAppLockEnabled(bool enabled) async {
+    if (!state.hasValue) return;
+    await _save(
+      _data.copyWith(
+        settings: _data.settings.copyWith(appLockEnabled: enabled),
+      ),
+    );
+  }
+
+  Future<void> setBiometricsEnabled(bool enabled) async {
+    if (!state.hasValue) return;
+    await _save(
+      _data.copyWith(
+        settings: _data.settings.copyWith(biometricsEnabled: enabled),
+      ),
+    );
+  }
+
+  Future<void> setActiveWorkplace(String? workplaceId) async {
+    if (!state.hasValue) return;
+    await _save(
+      _data.copyWith(
+        settings: workplaceId == null
+            ? _data.settings.copyWith(clearActiveWorkplaceId: true)
+            : _data.settings.copyWith(activeWorkplaceId: workplaceId),
+      ),
+    );
+  }
+
+  Future<void> saveWorkplace({
+    String? id,
+    required String name,
+    required int colorValue,
+    required Schedule schedule,
+    required PaymentSettings payment,
+    bool archived = false,
+  }) async {
+    if (!state.hasValue || name.trim().isEmpty) return;
+    final existing = id == null
+        ? null
+        : _data.workplaces.where((w) => w.id == id).firstOrNull;
+    if (id != null && existing == null) return;
+    final workplace = Workplace(
+      id: id ?? _uuid.v4(),
+      name: name.trim(),
+      colorValue: colorValue,
+      schedule: schedule,
+      payment: payment,
+      archived: archived,
+    );
+    final others = _data.workplaces
+        .where((w) => w.id != workplace.id)
+        .toList();
+    await _save(_data.copyWith(workplaces: [...others, workplace]));
+  }
+
+  Future<void> deleteWorkplace(String id) async {
+    if (!state.hasValue) return;
+    final nextSettings = _data.settings.activeWorkplaceId == id
+        ? _data.settings.copyWith(clearActiveWorkplaceId: true)
+        : _data.settings;
+    await _save(
+      _data.copyWith(
+        settings: nextSettings,
+        workplaces: _data.workplaces.where((w) => w.id != id).toList(),
+      ),
+    );
+  }
+
+  Future<void> saveGoal({
+    String? id,
+    required String title,
+    required int targetMinor,
+    required DateTime deadline,
+    String? workplaceId,
+  }) async {
+    if (!state.hasValue || title.trim().isEmpty) return;
+    final existing = id == null
+        ? null
+        : _data.goals.where((g) => g.id == id).firstOrNull;
+    if (id != null && existing == null) return;
+    final now = DateTime.now();
+    final goal = FinancialGoal(
+      id: id ?? _uuid.v4(),
+      title: title.trim(),
+      targetMinor: targetMinor < 0 ? 0 : targetMinor,
+      deadline: DateTime(deadline.year, deadline.month, deadline.day),
+      workplaceId: workplaceId,
+      createdAt: existing?.createdAt ?? now,
+    );
+    final others = _data.goals.where((g) => g.id != goal.id).toList();
+    await _save(_data.copyWith(goals: [...others, goal]));
+  }
+
+  Future<void> deleteGoal(String id) async {
+    if (!state.hasValue) return;
+    await _save(
+      _data.copyWith(goals: _data.goals.where((g) => g.id != id).toList()),
+    );
   }
 
   Future<void> updateSchedule(Schedule schedule) async {
@@ -219,6 +348,14 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     int? customDailyRateMinor,
     int? customHourlyRateMinor,
     int? manualEarningsMinor,
+    String? workplaceId,
+    int breakMinutes = 0,
+    int tipsMinor = 0,
+    int bonusMinor = 0,
+    int penaltyMinor = 0,
+    double? rateMultiplier,
+    bool isNightShift = false,
+    bool isHoliday = false,
   }) async {
     if (!state.hasValue) return;
     final existing = id == null
@@ -226,10 +363,14 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
         : _data.shifts.where((item) => item.id == id).firstOrNull;
     if (id != null && existing == null) return;
     final now = DateTime.now();
+    final effectiveWorkplaceId =
+        workplaceId ?? existing?.workplaceId ?? _data.settings.activeWorkplaceId;
+    final payment = _finance.paymentForWorkplace(_data, effectiveWorkplaceId);
     final shiftEnd = end.isBefore(start) ? end.add(const Duration(days: 1)) : end;
-    final durationMinutes = shiftEnd.difference(start).inMinutes;
+    final cleanBreak = breakMinutes.clamp(0, 720);
+    final durationMinutes = shiftEnd.difference(start).inMinutes - cleanBreak;
     final workedHours = durationMinutes < 0 ? 0.0 : durationMinutes / 60.0;
-    final cleanRevenueMinor = _data.payment.trackRevenue ? revenueMinor : 0;
+    final cleanRevenueMinor = payment.trackRevenue ? revenueMinor : 0;
     final shift = Shift(
       id: id ?? _uuid.v4(),
       date: DateTime(date.year, date.month, date.day),
@@ -240,18 +381,33 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
       revenueMinor: cleanRevenueMinor,
       earningsMinor: _finance.earnings(
         revenueMinor: cleanRevenueMinor,
-        payment: _data.payment,
+        payment: payment,
+        kind: kind,
         customRevenuePercent: customRevenuePercent,
         customDailyRateMinor: customDailyRateMinor,
         customHourlyRateMinor: customHourlyRateMinor,
         manualEarningsMinor: manualEarningsMinor,
         workedHours: workedHours,
+        tipsMinor: tipsMinor,
+        bonusMinor: bonusMinor,
+        penaltyMinor: penaltyMinor,
+        rateMultiplier: rateMultiplier,
+        isNightShift: isNightShift,
+        isHoliday: isHoliday,
       ),
       comment: comment.trim(),
       customRevenuePercent: customRevenuePercent,
       customDailyRateMinor: customDailyRateMinor,
       customHourlyRateMinor: customHourlyRateMinor,
       manualEarningsMinor: manualEarningsMinor,
+      workplaceId: effectiveWorkplaceId,
+      breakMinutes: cleanBreak,
+      tipsMinor: tipsMinor < 0 ? 0 : tipsMinor,
+      bonusMinor: bonusMinor < 0 ? 0 : bonusMinor,
+      penaltyMinor: penaltyMinor < 0 ? 0 : penaltyMinor,
+      rateMultiplier: rateMultiplier,
+      isNightShift: isNightShift,
+      isHoliday: isHoliday,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     );
@@ -278,6 +434,10 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     required PayoutKind kind,
     required int amountMinor,
     required String comment,
+    String? workplaceId,
+    String? periodMonthIso,
+    bool? isNet,
+    String? attachmentNote,
   }) async {
     if (!state.hasValue) return;
     final existing = id == null
@@ -291,6 +451,11 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
       kind: kind,
       amountMinor: amountMinor,
       comment: comment.trim(),
+      workplaceId:
+          workplaceId ?? existing?.workplaceId ?? _data.settings.activeWorkplaceId,
+      periodMonthIso: periodMonthIso ?? existing?.periodMonthIso,
+      isNet: isNet ?? existing?.isNet,
+      attachmentNote: attachmentNote ?? existing?.attachmentNote,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     );
@@ -335,6 +500,7 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     final excluded = periodShifts
         .where(
           (s) =>
+              !s.kind.isWorking ||
               s.manualEarningsMinor != null ||
               s.customDailyRateMinor != null ||
               s.customHourlyRateMinor != null,
@@ -343,6 +509,7 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     final included = periodShifts
         .where(
           (s) =>
+              s.kind.isWorking &&
               s.manualEarningsMinor == null &&
               s.customDailyRateMinor == null &&
               s.customHourlyRateMinor == null,

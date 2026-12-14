@@ -62,7 +62,7 @@ void main() {
       () {
         final changedStyle = baseState.copyWith(
           settings: baseState.settings.copyWith(
-            designStyle: AppDesignStyle.neon,
+            designStyle: AppDesignStyle.neobrutalism,
             shiftAnimationsEnabled: false,
           ),
         );

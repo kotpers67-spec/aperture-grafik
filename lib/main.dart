@@ -74,7 +74,7 @@ class _ApertureAppState extends ConsumerState<ApertureApp> {
       debugShowCheckedModeBanner: false,
       theme: AppTheme.forMode(
         data?.settings.themeMode ?? AppThemeMode.standard,
-        designStyle: data?.settings.designStyle ?? AppDesignStyle.none,
+        designStyle: data?.settings.designStyle ?? AppDesignStyle.swiss,
       ),
       themeAnimationDuration: data?.settings.shiftAnimationsEnabled == false
           ? Duration.zero

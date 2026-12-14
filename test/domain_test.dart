@@ -71,12 +71,12 @@ void main() {
       themeMode: AppThemeMode.sakura,
       onboardingComplete: true,
       notificationsEnabled: true,
-      designStyle: AppDesignStyle.aurora,
+      designStyle: AppDesignStyle.liquidGlass,
       shiftAnimationsEnabled: false,
     );
     final restored = AppSettings.fromJson(settings.toJson());
     expect(restored.themeMode, AppThemeMode.sakura);
-    expect(restored.designStyle, AppDesignStyle.aurora);
+    expect(restored.designStyle, AppDesignStyle.liquidGlass);
     expect(restored.shiftAnimationsEnabled, isFalse);
   });
 
