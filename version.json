@@ -1,6 +1,6 @@
 {
-  "version": "v0.4.1",
-  "versionCode": 22,
-  "changelog": "• Исправлен вход по отпечатку пальца (FlutterFragmentActivity + разрешение USE_BIOMETRIC)\n• В отчётах (UI, PDF, CSV и текстовой сводке) добавлена полная разбивка по Авансу и Зарплате (расчёт, выплачено, остаток)\n• Добавлен ввод своего % налога, кнопка копирования сводки, прогноз конца месяца со сравнением в статистике и кнопка «Как в прошлую смену»\n• Доведена полная двуязычность (RU / EN) во всех новых модулях",
-  "apkDownloadUrl": "https://github.com/kotpers67-spec/aperture-grafik/releases/download/v0.4.1/aperture-grafik.apk"
+  "version": "v0.4.2",
+  "versionCode": 23,
+  "changelog": "• Новый фирменный ярлык приложения в стиле Swiss Precision (диафрагма + сетка смен с красным акцентом)\n• Включает все исправления v0.4.1 (отпечаток пальца, отчёт Аванс/Зарплата, 2 языка RU/EN, прогноз месяца)",
+  "apkDownloadUrl": "https://github.com/kotpers67-spec/aperture-grafik/releases/download/v0.4.2/aperture-grafik.apk"
 }
