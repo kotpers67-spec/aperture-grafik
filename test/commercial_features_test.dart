@@ -373,12 +373,12 @@ void main() {
         payouts: [
           Payout(
             id: 'p1',
-            date: DateTime(2026, 10, 15),
+            date: DateTime(2026, 10, 30),
             kind: PayoutKind.advance,
             amountMinor: 100000,
             comment: 'First part',
-            createdAt: DateTime(2026, 10, 15),
-            updatedAt: DateTime(2026, 10, 15),
+            createdAt: DateTime(2026, 10, 30),
+            updatedAt: DateTime(2026, 10, 30),
           ),
         ],
       );
@@ -437,6 +437,73 @@ void main() {
       expect(bytes, isNotEmpty);
       final header = ascii.decode(bytes.sublist(0, 4), allowInvalid: true);
       expect(header, '%PDF');
+    });
+
+    test('summarizeMonth calculates advance and salary breakdown including late advance', () {
+      final now = DateTime(2026, 11, 20);
+      final state = AppState.initial().copyWith(
+        payment: PaymentSettings(
+          dailyRateMinor: 300000,
+          revenuePercent: 0,
+          trackRevenue: false,
+          advanceDay: 30,
+          salaryDay: 15,
+          advanceMode: AdvanceCalculationMode.percent,
+          advancePercent: 40,
+        ),
+        shifts: [
+          _shift(
+            id: 's1',
+            date: DateTime(2026, 11, 5),
+            hours: 8,
+            earningsMinor: 500000,
+          ),
+          _shift(
+            id: 's2',
+            date: DateTime(2026, 11, 18),
+            hours: 8,
+            earningsMinor: 500000,
+          ),
+        ],
+        payouts: [
+          Payout(
+            id: 'p_adv',
+            date: DateTime(2026, 12, 2), // поздний аванс за ноябрь
+            kind: PayoutKind.advance,
+            amountMinor: 350000,
+            comment: 'Late advance',
+            createdAt: now,
+            updatedAt: now,
+          ),
+        ],
+      );
+
+      final summary = reports.summarizeMonth(state, DateTime(2026, 11, 1));
+      expect(summary.grossMinor, 1000000);
+      expect(summary.estimatedAdvanceMinor, 400000);
+      expect(summary.advancePaidMinor, 350000);
+      expect(summary.advanceDueMinor, 50000);
+      expect(summary.estimatedSalaryMinor, 650000);
+      expect(summary.salaryPaidMinor, 0);
+      expect(summary.salaryDueMinor, 650000);
+      expect(summary.totalPaidMinor, 350000);
+      expect(summary.totalDueMinor, 650000);
+
+      final ruText = reports.buildTextSummary(
+        state,
+        DateTime(2026, 11, 1),
+        isRussian: true,
+      );
+      expect(ruText, contains('Расчётный аванс'));
+      expect(ruText, contains('Расчётная зарплата'));
+
+      final enText = reports.buildTextSummary(
+        state,
+        DateTime(2026, 11, 1),
+        isRussian: false,
+      );
+      expect(enText, contains('Estimated advance'));
+      expect(enText, contains('Estimated salary'));
     });
   });
 }

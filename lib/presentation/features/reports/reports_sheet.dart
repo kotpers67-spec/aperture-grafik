@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
@@ -13,12 +14,12 @@ import '../../../domain/models.dart';
 import '../../../domain/report_service.dart';
 import '../../../shared/widgets/craft_surface.dart';
 
-String _formatRubMinor(int minor) {
+String _formatRubMinor(int minor, {required bool isRu}) {
   final rubles = minor / 100.0;
   final hasKopecks = minor % 100 != 0;
   return NumberFormat.currency(
-    locale: 'ru_RU',
-    symbol: '₽',
+    locale: isRu ? 'ru_RU' : 'en_US',
+    symbol: isRu ? '₽' : 'RUB ',
     decimalDigits: hasKopecks ? 2 : 0,
   ).format(rubles);
 }
@@ -142,7 +143,11 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
     }
   }
 
-  Future<void> _updateTaxMode(AppState state, TaxMode mode) async {
+  Future<void> _updateTaxMode(
+    AppState state,
+    TaxMode mode, {
+    double? customPercent,
+  }) async {
     final notifier = ref.read(appControllerProvider.notifier);
     if (_workplaceId != null) {
       final wp = state.workplaces
@@ -154,13 +159,87 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
           name: wp.name,
           colorValue: wp.colorValue,
           schedule: wp.schedule,
-          payment: wp.payment.copyWith(taxMode: mode),
+          payment: wp.payment.copyWith(
+            taxMode: mode,
+            taxPercent: customPercent ?? wp.payment.taxPercent,
+          ),
           archived: wp.archived,
         );
         return;
       }
     }
-    await notifier.updatePayment(state.payment.copyWith(taxMode: mode));
+    await notifier.updatePayment(
+      state.payment.copyWith(
+        taxMode: mode,
+        taxPercent: customPercent ?? state.payment.taxPercent,
+      ),
+    );
+  }
+
+  Future<void> _promptCustomTaxPercent(
+    AppState state,
+    PaymentSettings payment,
+    bool isRu,
+  ) async {
+    final ctrl = TextEditingController(
+      text: payment.taxPercent.toStringAsFixed(
+        payment.taxPercent % 1 == 0 ? 0 : 1,
+      ),
+    );
+    final result = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(isRu ? 'Ставка налога (%)' : 'Tax rate (%)'),
+        content: TextField(
+          controller: ctrl,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+            labelText: isRu ? 'Процент (0–60%)' : 'Percent (0–60%)',
+            suffixText: '%',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(isRu ? 'Отмена' : 'Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final parsed =
+                  double.tryParse(ctrl.text.trim().replaceAll(',', '.')) ?? 0;
+              Navigator.pop(ctx, parsed.clamp(0.0, 60.0));
+            },
+            child: Text(isRu ? 'Сохранить' : 'Save'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (result != null) {
+      await _updateTaxMode(state, TaxMode.custom, customPercent: result);
+    }
+  }
+
+  Future<void> _copySummary(AppState state, bool isRu) async {
+    const reportService = ReportService();
+    final text = reportService.buildTextSummary(
+      state,
+      _selectedMonth,
+      workplaceId: _workplaceId,
+      isRussian: isRu,
+    );
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isRu
+                ? 'Сводка скопирована в буфер обмена.'
+                : 'Summary copied to clipboard.',
+          ),
+        ),
+      );
+    }
   }
 
   String _taxModeLabel(TaxMode mode, bool isRu) => switch (mode) {
@@ -200,34 +279,13 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
         }
 
         const finance = FinanceService();
+        const reportService = ReportService();
         final payment = finance.paymentForWorkplace(state, _workplaceId);
-        final monthShifts = state.shifts.where((s) {
-          if (_workplaceId != null && s.workplaceId != _workplaceId) {
-            return false;
-          }
-          return s.date.year == _selectedMonth.year &&
-              s.date.month == _selectedMonth.month;
-        }).toList();
-        final monthPayouts = state.payouts.where((p) {
-          if (_workplaceId != null && p.workplaceId != _workplaceId) {
-            return false;
-          }
-          return p.date.year == _selectedMonth.year &&
-              p.date.month == _selectedMonth.month;
-        }).toList();
-
-        final grossMinor = monthShifts.fold<int>(
-          0,
-          (sum, s) => sum + s.earningsMinor,
+        final summary = reportService.summarizeMonth(
+          state,
+          _selectedMonth,
+          workplaceId: _workplaceId,
         );
-        final tax = finance.calculateTax(grossMinor, payment);
-        final paidMinor = monthPayouts.fold<int>(
-          0,
-          (sum, p) => sum + p.amountMinor,
-        );
-        final dueMinor = (tax.netMinor - paidMinor) < 0
-            ? 0
-            : (tax.netMinor - paidMinor);
 
         final monthTitle = DateFormat(
           'LLLL yyyy',
@@ -362,7 +420,13 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                         ChoiceChip(
                           label: Text(_taxModeLabel(mode, isRu)),
                           selected: payment.taxMode == mode,
-                          onSelected: (_) => _updateTaxMode(state, mode),
+                          onSelected: (_) {
+                            if (mode == TaxMode.custom) {
+                              _promptCustomTaxPercent(state, payment, isRu);
+                            } else {
+                              _updateTaxMode(state, mode);
+                            }
+                          },
                         ),
                     ],
                   ),
@@ -373,7 +437,7 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                       children: [
                         _SummaryRow(
                           label: isRu ? 'Начислено (gross)' : 'Gross',
-                          value: _formatRubMinor(tax.grossMinor),
+                          value: _formatRubMinor(summary.grossMinor, isRu: isRu),
                           hidden: hidden,
                         ),
                         const Divider(height: 16),
@@ -381,27 +445,101 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                           label: isRu
                               ? 'Налог (${payment.effectiveTaxPercent.toStringAsFixed(payment.effectiveTaxPercent % 1 == 0 ? 0 : 1)}%)'
                               : 'Tax (${payment.effectiveTaxPercent.toStringAsFixed(payment.effectiveTaxPercent % 1 == 0 ? 0 : 1)}%)',
-                          value: _formatRubMinor(tax.taxMinor),
+                          value: _formatRubMinor(summary.taxMinor, isRu: isRu),
                           hidden: hidden,
                           valueColor: scheme.error,
                         ),
                         const Divider(height: 16),
                         _SummaryRow(
                           label: isRu ? 'На руки (net)' : 'Net',
-                          value: _formatRubMinor(tax.netMinor),
+                          value: _formatRubMinor(summary.netMinor, isRu: isRu),
                           hidden: hidden,
                           emphasize: true,
                         ),
                         const Divider(height: 16),
                         _SummaryRow(
-                          label: isRu ? 'Выплачено' : 'Paid',
-                          value: _formatRubMinor(paidMinor),
+                          label: isRu ? 'Всего выплачено' : 'Total paid',
+                          value: _formatRubMinor(summary.totalPaidMinor, isRu: isRu),
                           hidden: hidden,
                         ),
                         const SizedBox(height: 8),
                         _SummaryRow(
                           label: isRu ? 'К выдаче' : 'Remaining due',
-                          value: _formatRubMinor(dueMinor),
+                          value: _formatRubMinor(summary.totalDueMinor, isRu: isRu),
+                          hidden: hidden,
+                          emphasize: true,
+                          valueColor: scheme.primary,
+                        ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(height: style.elementGap),
+                  CraftCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          isRu ? 'Аванс и Зарплата' : 'Advance & Salary',
+                          style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            fontWeight: style.headingWeight,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        _SummaryRow(
+                          label: isRu ? 'Аванс (расчёт)' : 'Advance (est.)',
+                          value: _formatRubMinor(
+                            summary.estimatedAdvanceMinor,
+                            isRu: isRu,
+                          ),
+                          hidden: hidden,
+                        ),
+                        const SizedBox(height: 6),
+                        _SummaryRow(
+                          label: isRu ? 'Выплачено аванса' : 'Advance paid',
+                          value: _formatRubMinor(
+                            summary.advancePaidMinor,
+                            isRu: isRu,
+                          ),
+                          hidden: hidden,
+                        ),
+                        const SizedBox(height: 6),
+                        _SummaryRow(
+                          label: isRu ? 'Остаток аванса' : 'Advance due',
+                          value: _formatRubMinor(
+                            summary.advanceDueMinor,
+                            isRu: isRu,
+                          ),
+                          hidden: hidden,
+                          emphasize: summary.advanceDueMinor > 0,
+                          valueColor: summary.advanceDueMinor > 0
+                              ? scheme.error
+                              : scheme.primary,
+                        ),
+                        const Divider(height: 18),
+                        _SummaryRow(
+                          label: isRu ? 'Зарплата (расчёт)' : 'Salary (est.)',
+                          value: _formatRubMinor(
+                            summary.estimatedSalaryMinor,
+                            isRu: isRu,
+                          ),
+                          hidden: hidden,
+                        ),
+                        const SizedBox(height: 6),
+                        _SummaryRow(
+                          label: isRu ? 'Выплачено зарплаты' : 'Salary paid',
+                          value: _formatRubMinor(
+                            summary.salaryPaidMinor,
+                            isRu: isRu,
+                          ),
+                          hidden: hidden,
+                        ),
+                        const SizedBox(height: 6),
+                        _SummaryRow(
+                          label: isRu ? 'Остаток зарплаты' : 'Salary due',
+                          value: _formatRubMinor(
+                            summary.salaryDueMinor,
+                            isRu: isRu,
+                          ),
                           hidden: hidden,
                           emphasize: true,
                           valueColor: scheme.primary,
@@ -418,25 +556,38 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                       ),
                     )
                   else
-                    Row(
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Expanded(
-                          child: CraftButton(
-                            label: 'CSV',
-                            icon: Icons.table_chart_outlined,
-                            secondary: true,
-                            expand: true,
-                            onPressed: () => _exportCsv(state, isRu),
-                          ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: CraftButton(
+                                label: 'CSV',
+                                icon: Icons.table_chart_outlined,
+                                secondary: true,
+                                expand: true,
+                                onPressed: () => _exportCsv(state, isRu),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: CraftButton(
+                                label: isRu ? 'PDF листок' : 'PDF payslip',
+                                icon: Icons.picture_as_pdf_outlined,
+                                expand: true,
+                                onPressed: () => _exportPdf(state, isRu),
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: CraftButton(
-                            label: isRu ? 'PDF листок' : 'PDF payslip',
-                            icon: Icons.picture_as_pdf_outlined,
-                            expand: true,
-                            onPressed: () => _exportPdf(state, isRu),
-                          ),
+                        const SizedBox(height: 10),
+                        CraftButton(
+                          label: isRu ? 'Копировать сводку' : 'Copy summary',
+                          icon: Icons.copy_all_rounded,
+                          secondary: true,
+                          expand: true,
+                          onPressed: () => _copySummary(state, isRu),
                         ),
                       ],
                     ),

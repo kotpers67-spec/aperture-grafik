@@ -8,10 +8,193 @@ import 'package:pdf/widgets.dart' as pw;
 import 'finance_service.dart';
 import 'models.dart';
 
+class MonthPayrollSummary {
+  const MonthPayrollSummary({
+    required this.month,
+    required this.shiftsCount,
+    required this.totalHours,
+    required this.grossMinor,
+    required this.taxMinor,
+    required this.netMinor,
+    required this.estimatedAdvanceMinor,
+    required this.advancePaidMinor,
+    required this.advanceDueMinor,
+    required this.estimatedSalaryMinor,
+    required this.salaryPaidMinor,
+    required this.salaryDueMinor,
+    required this.totalPaidMinor,
+    required this.totalDueMinor,
+    required this.tipsMinor,
+    required this.bonusMinor,
+    required this.penaltyMinor,
+  });
+
+  final DateTime month;
+  final int shiftsCount;
+  final double totalHours;
+  final int grossMinor;
+  final int taxMinor;
+  final int netMinor;
+  final int estimatedAdvanceMinor;
+  final int advancePaidMinor;
+  final int advanceDueMinor;
+  final int estimatedSalaryMinor;
+  final int salaryPaidMinor;
+  final int salaryDueMinor;
+  final int totalPaidMinor;
+  final int totalDueMinor;
+  final int tipsMinor;
+  final int bonusMinor;
+  final int penaltyMinor;
+}
+
 class ReportService {
   const ReportService({this.finance = const FinanceService()});
 
   final FinanceService finance;
+
+  MonthPayrollSummary summarizeMonth(
+    AppState state,
+    DateTime month, {
+    String? workplaceId,
+  }) {
+    final targetMonth = DateTime(month.year, month.month, 1);
+    final shifts = _monthShifts(state, targetMonth, workplaceId: workplaceId);
+    final payouts = _monthPayouts(state, targetMonth, workplaceId: workplaceId);
+    final payment = finance.paymentForWorkplace(state, workplaceId);
+
+    final grossMinor = shifts.fold<int>(0, (s, e) => s + e.earningsMinor);
+    final tax = finance.calculateTax(grossMinor, payment);
+    final totalHours = shifts
+        .where((s) => s.kind.isWorking)
+        .fold<double>(0, (s, e) => s + e.durationHours);
+    final tipsMinor = shifts.fold<int>(0, (s, e) => s + e.tipsMinor);
+    final bonusMinor = shifts.fold<int>(0, (s, e) => s + e.bonusMinor);
+    final penaltyMinor = shifts.fold<int>(0, (s, e) => s + e.penaltyMinor);
+
+    // Расчётный аванс за этот месяц
+    final estimatedAdvanceGross = _estimateAdvanceForMonth(
+      shifts,
+      payment,
+      grossMinor,
+    );
+    final estimatedAdvanceMinor = payment.pricesAreNet
+        ? estimatedAdvanceGross
+        : finance.calculateTax(estimatedAdvanceGross, payment).netMinor;
+
+    final advancePaidMinor = payouts
+        .where((p) => p.kind == PayoutKind.advance)
+        .fold<int>(0, (s, p) => s + p.amountMinor);
+    final salaryPaidMinor = payouts
+        .where((p) => p.kind == PayoutKind.salary)
+        .fold<int>(0, (s, p) => s + p.amountMinor);
+
+    final advanceDueMinor = (estimatedAdvanceMinor - advancePaidMinor) < 0
+        ? 0
+        : (estimatedAdvanceMinor - advancePaidMinor);
+
+    // Расчётная зарплата = на руки за месяц минус учтённый аванс
+    final deductedAdvance = advancePaidMinor > 0
+        ? advancePaidMinor
+        : estimatedAdvanceMinor;
+    final estimatedSalaryMinor = (tax.netMinor - deductedAdvance) < 0
+        ? 0
+        : (tax.netMinor - deductedAdvance);
+    final salaryDueMinor = (estimatedSalaryMinor - salaryPaidMinor) < 0
+        ? 0
+        : (estimatedSalaryMinor - salaryPaidMinor);
+
+    final totalPaidMinor = advancePaidMinor + salaryPaidMinor;
+    final totalDueMinor = (tax.netMinor - totalPaidMinor) < 0
+        ? 0
+        : (tax.netMinor - totalPaidMinor);
+
+    return MonthPayrollSummary(
+      month: targetMonth,
+      shiftsCount: shifts.length,
+      totalHours: totalHours,
+      grossMinor: tax.grossMinor,
+      taxMinor: tax.taxMinor,
+      netMinor: tax.netMinor,
+      estimatedAdvanceMinor: estimatedAdvanceMinor,
+      advancePaidMinor: advancePaidMinor,
+      advanceDueMinor: advanceDueMinor,
+      estimatedSalaryMinor: estimatedSalaryMinor,
+      salaryPaidMinor: salaryPaidMinor,
+      salaryDueMinor: salaryDueMinor,
+      totalPaidMinor: totalPaidMinor,
+      totalDueMinor: totalDueMinor,
+      tipsMinor: tipsMinor,
+      bonusMinor: bonusMinor,
+      penaltyMinor: penaltyMinor,
+    );
+  }
+
+  int _estimateAdvanceForMonth(
+    List<Shift> shifts,
+    PaymentSettings payment,
+    int grossMinor,
+  ) {
+    switch (payment.advanceMode) {
+      case AdvanceCalculationMode.percent:
+        return (grossMinor * (payment.advancePercent / 100.0)).round();
+      case AdvanceCalculationMode.shiftsWorked:
+      case AdvanceCalculationMode.hourly:
+        return shifts
+            .where((s) => s.date.day <= payment.advanceDay)
+            .fold<int>(0, (sum, s) => sum + s.earningsMinor);
+      case AdvanceCalculationMode.fixedAmount:
+        return payment.fixedAdvanceMinor;
+    }
+  }
+
+  String buildTextSummary(
+    AppState state,
+    DateTime month, {
+    String? workplaceId,
+    bool isRussian = true,
+  }) {
+    final s = summarizeMonth(state, month, workplaceId: workplaceId);
+    final mStr = DateFormat('yyyy-MM').format(s.month);
+    if (isRussian) {
+      return [
+        'Aperture Grafik • Отчёт за $mStr',
+        'Смен: ${s.shiftsCount} (${s.totalHours.toStringAsFixed(1)} ч)',
+        'Начислено: ${_minorToStr(s.grossMinor)} ₽',
+        if (s.taxMinor > 0) 'Налог: ${_minorToStr(s.taxMinor)} ₽',
+        'На руки: ${_minorToStr(s.netMinor)} ₽',
+        '--- Аванс ---',
+        'Расчётный аванс: ${_minorToStr(s.estimatedAdvanceMinor)} ₽',
+        'Выплачено аванса: ${_minorToStr(s.advancePaidMinor)} ₽',
+        'Остаток аванса: ${_minorToStr(s.advanceDueMinor)} ₽',
+        '--- Зарплата ---',
+        'Расчётная зарплата: ${_minorToStr(s.estimatedSalaryMinor)} ₽',
+        'Выплачено зарплаты: ${_minorToStr(s.salaryPaidMinor)} ₽',
+        'Остаток зарплаты: ${_minorToStr(s.salaryDueMinor)} ₽',
+        '--- Итого ---',
+        'Всего выплачено: ${_minorToStr(s.totalPaidMinor)} ₽',
+        'К выдаче: ${_minorToStr(s.totalDueMinor)} ₽',
+      ].join('\n');
+    }
+    return [
+      'Aperture Grafik • Report $mStr',
+      'Shifts: ${s.shiftsCount} (${s.totalHours.toStringAsFixed(1)} h)',
+      'Gross: ${_minorToStr(s.grossMinor)} RUB',
+      if (s.taxMinor > 0) 'Tax: ${_minorToStr(s.taxMinor)} RUB',
+      'Net: ${_minorToStr(s.netMinor)} RUB',
+      '--- Advance ---',
+      'Estimated advance: ${_minorToStr(s.estimatedAdvanceMinor)} RUB',
+      'Advance paid: ${_minorToStr(s.advancePaidMinor)} RUB',
+      'Advance due: ${_minorToStr(s.advanceDueMinor)} RUB',
+      '--- Salary ---',
+      'Estimated salary: ${_minorToStr(s.estimatedSalaryMinor)} RUB',
+      'Salary paid: ${_minorToStr(s.salaryPaidMinor)} RUB',
+      'Salary due: ${_minorToStr(s.salaryDueMinor)} RUB',
+      '--- Total ---',
+      'Total paid: ${_minorToStr(s.totalPaidMinor)} RUB',
+      'Remaining due: ${_minorToStr(s.totalDueMinor)} RUB',
+    ].join('\n');
+  }
 
   String buildCsv(
     AppState state,
@@ -22,12 +205,7 @@ class ReportService {
     final targetMonth = DateTime(month.year, month.month, 1);
     final shifts = _monthShifts(state, targetMonth, workplaceId: workplaceId);
     final payouts = _monthPayouts(state, targetMonth, workplaceId: workplaceId);
-    final payment = finance.paymentForWorkplace(state, workplaceId);
-
-    final grossMinor = shifts.fold<int>(0, (s, e) => s + e.earningsMinor);
-    final tax = finance.calculateTax(grossMinor, payment);
-    final paidMinor = payouts.fold<int>(0, (s, e) => s + e.amountMinor);
-    final dueMinor = (tax.netMinor - paidMinor) < 0 ? 0 : (tax.netMinor - paidMinor);
+    final summary = summarizeMonth(state, targetMonth, workplaceId: workplaceId);
 
     final buf = StringBuffer('\uFEFF');
     final dateFmt = DateFormat('yyyy-MM-dd');
@@ -77,18 +255,30 @@ class ReportService {
     buf.writeln();
     if (isRussian) {
       buf.writeln('Сводка,Значение (₽)');
-      buf.writeln('Начислено (gross),${_minorToStr(tax.grossMinor)}');
-      buf.writeln('Налог,${_minorToStr(tax.taxMinor)}');
-      buf.writeln('На руки (net),${_minorToStr(tax.netMinor)}');
-      buf.writeln('Выплачено,${_minorToStr(paidMinor)}');
-      buf.writeln('К выдаче,${_minorToStr(dueMinor)}');
+      buf.writeln('Начислено (gross),${_minorToStr(summary.grossMinor)}');
+      buf.writeln('Налог,${_minorToStr(summary.taxMinor)}');
+      buf.writeln('На руки (net),${_minorToStr(summary.netMinor)}');
+      buf.writeln('Расчётный аванс,${_minorToStr(summary.estimatedAdvanceMinor)}');
+      buf.writeln('Выплачено аванса,${_minorToStr(summary.advancePaidMinor)}');
+      buf.writeln('Остаток аванса,${_minorToStr(summary.advanceDueMinor)}');
+      buf.writeln('Расчётная зарплата,${_minorToStr(summary.estimatedSalaryMinor)}');
+      buf.writeln('Выплачено зарплаты,${_minorToStr(summary.salaryPaidMinor)}');
+      buf.writeln('Остаток зарплаты,${_minorToStr(summary.salaryDueMinor)}');
+      buf.writeln('Всего выплачено,${_minorToStr(summary.totalPaidMinor)}');
+      buf.writeln('К выдаче,${_minorToStr(summary.totalDueMinor)}');
     } else {
       buf.writeln('Summary,Amount (RUB)');
-      buf.writeln('Gross,${_minorToStr(tax.grossMinor)}');
-      buf.writeln('Tax,${_minorToStr(tax.taxMinor)}');
-      buf.writeln('Net,${_minorToStr(tax.netMinor)}');
-      buf.writeln('Paid,${_minorToStr(paidMinor)}');
-      buf.writeln('Remaining due,${_minorToStr(dueMinor)}');
+      buf.writeln('Gross,${_minorToStr(summary.grossMinor)}');
+      buf.writeln('Tax,${_minorToStr(summary.taxMinor)}');
+      buf.writeln('Net,${_minorToStr(summary.netMinor)}');
+      buf.writeln('Estimated advance,${_minorToStr(summary.estimatedAdvanceMinor)}');
+      buf.writeln('Advance paid,${_minorToStr(summary.advancePaidMinor)}');
+      buf.writeln('Advance due,${_minorToStr(summary.advanceDueMinor)}');
+      buf.writeln('Estimated salary,${_minorToStr(summary.estimatedSalaryMinor)}');
+      buf.writeln('Salary paid,${_minorToStr(summary.salaryPaidMinor)}');
+      buf.writeln('Salary due,${_minorToStr(summary.salaryDueMinor)}');
+      buf.writeln('Total paid,${_minorToStr(summary.totalPaidMinor)}');
+      buf.writeln('Remaining due,${_minorToStr(summary.totalDueMinor)}');
     }
 
     return buf.toString();
@@ -103,12 +293,7 @@ class ReportService {
     final targetMonth = DateTime(month.year, month.month, 1);
     final shifts = _monthShifts(state, targetMonth, workplaceId: workplaceId);
     final payouts = _monthPayouts(state, targetMonth, workplaceId: workplaceId);
-    final payment = finance.paymentForWorkplace(state, workplaceId);
-
-    final grossMinor = shifts.fold<int>(0, (s, e) => s + e.earningsMinor);
-    final tax = finance.calculateTax(grossMinor, payment);
-    final paidMinor = payouts.fold<int>(0, (s, e) => s + e.amountMinor);
-    final dueMinor = (tax.netMinor - paidMinor) < 0 ? 0 : (tax.netMinor - paidMinor);
+    final summary = summarizeMonth(state, targetMonth, workplaceId: workplaceId);
 
     final unicodeFont = await _loadSystemUnicodeFont();
     final hasUnicode = unicodeFont != null;
@@ -179,10 +364,46 @@ class ReportService {
               ),
               pw.TableRow(
                 children: [
-                  _pdfCell(_moneyPdf(tax.grossMinor, hasUnicode)),
-                  _pdfCell(_moneyPdf(tax.taxMinor, hasUnicode)),
-                  _pdfCell(_moneyPdf(paidMinor, hasUnicode)),
-                  _pdfCell(_moneyPdf(dueMinor, hasUnicode), bold: true),
+                  _pdfCell(_moneyPdf(summary.grossMinor, hasUnicode)),
+                  _pdfCell(_moneyPdf(summary.taxMinor, hasUnicode)),
+                  _pdfCell(_moneyPdf(summary.totalPaidMinor, hasUnicode)),
+                  _pdfCell(_moneyPdf(summary.totalDueMinor, hasUnicode), bold: true),
+                ],
+              ),
+            ],
+          ),
+          pw.SizedBox(height: 12),
+          pw.Text(
+            t('Аванс и Зарплата', 'Advance & Salary'),
+            style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold),
+          ),
+          pw.SizedBox(height: 6),
+          pw.Table(
+            border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.6),
+            children: [
+              pw.TableRow(
+                decoration: const pw.BoxDecoration(color: PdfColors.grey100),
+                children: [
+                  _pdfCell(t('Часть выплаты', 'Payout part'), bold: true),
+                  _pdfCell(t('Расчёт', 'Estimated'), bold: true),
+                  _pdfCell(t('Выплачено', 'Paid'), bold: true),
+                  _pdfCell(t('Остаток', 'Remaining'), bold: true),
+                ],
+              ),
+              pw.TableRow(
+                children: [
+                  _pdfCell(t('Аванс', 'Advance'), bold: true),
+                  _pdfCell(_moneyPdf(summary.estimatedAdvanceMinor, hasUnicode)),
+                  _pdfCell(_moneyPdf(summary.advancePaidMinor, hasUnicode)),
+                  _pdfCell(_moneyPdf(summary.advanceDueMinor, hasUnicode), bold: true),
+                ],
+              ),
+              pw.TableRow(
+                children: [
+                  _pdfCell(t('Зарплата', 'Salary'), bold: true),
+                  _pdfCell(_moneyPdf(summary.estimatedSalaryMinor, hasUnicode)),
+                  _pdfCell(_moneyPdf(summary.salaryPaidMinor, hasUnicode)),
+                  _pdfCell(_moneyPdf(summary.salaryDueMinor, hasUnicode), bold: true),
                 ],
               ),
             ],
@@ -292,9 +513,32 @@ class ReportService {
     DateTime month, {
     String? workplaceId,
   }) {
+    final payment = finance.paymentForWorkplace(state, workplaceId);
+    final isLateMonthAdvance = payment.advanceDay > payment.salaryDay;
     final list = state.payouts.where((p) {
       if (workplaceId != null && p.workplaceId != workplaceId) return false;
-      return p.date.year == month.year && p.date.month == month.month;
+      if (p.periodMonthIso != null && p.periodMonthIso!.length >= 7) {
+        final parts = p.periodMonthIso!.split('-');
+        final py = int.tryParse(parts[0]);
+        final pm = int.tryParse(parts[1]);
+        if (py == month.year && pm == month.month) return true;
+        if (py != null && pm != null) return false;
+      }
+      if (p.kind == PayoutKind.advance) {
+        final accrual = finance.advanceAccrualMonth(
+          p.date,
+          advanceDay: payment.advanceDay,
+          salaryDay: payment.salaryDay,
+        );
+        return accrual.year == month.year && accrual.month == month.month;
+      }
+      final accrualSalaryMonth = DateTime(
+        p.date.year,
+        p.date.month - (isLateMonthAdvance ? 1 : 0),
+        1,
+      );
+      return accrualSalaryMonth.year == month.year &&
+          accrualSalaryMonth.month == month.month;
     }).toList()
       ..sort((a, b) => a.date.compareTo(b.date));
     return list;

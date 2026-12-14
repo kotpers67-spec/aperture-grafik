@@ -68,7 +68,9 @@ class AppLockService {
     try {
       final canCheck = await _localAuth.canCheckBiometrics;
       final isSupported = await _localAuth.isDeviceSupported();
-      return canCheck || isSupported;
+      if (!canCheck && !isSupported) return false;
+      final enrolled = await _localAuth.getAvailableBiometrics();
+      return enrolled.isNotEmpty || isSupported;
     } on PlatformException {
       return false;
     } catch (_) {
@@ -77,7 +79,7 @@ class AppLockService {
   }
 
   Future<bool> authenticateBiometric({
-    String reason = 'Подтвердите личность для входа в приложение',
+    required String reason,
   }) async {
     try {
       final available = await canUseBiometrics();
@@ -87,6 +89,7 @@ class AppLockService {
         options: const AuthenticationOptions(
           biometricOnly: false,
           stickyAuth: true,
+          useErrorDialogs: true,
         ),
       );
     } on PlatformException {

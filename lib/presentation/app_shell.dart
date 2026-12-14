@@ -161,12 +161,17 @@ class _AppShellState extends ConsumerState<AppShell>
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     if (asyncState.hasError && !asyncState.hasValue) {
+      final isRuError =
+          WidgetsBinding.instance.platformDispatcher.locale.languageCode ==
+              'ru';
       return Scaffold(
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Text(
-              'Не удалось загрузить данные: ${asyncState.error}',
+              isRuError
+                  ? 'Не удалось загрузить данные: ${asyncState.error}'
+                  : 'Failed to load data: ${asyncState.error}',
               textAlign: TextAlign.center,
             ),
           ),
@@ -1239,6 +1244,62 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
       0,
       (sum, item) => sum + item.earningsMinor,
     );
+    final activeSchedule = finance.scheduleForWorkplace(
+      data,
+      activeWorkplaceId,
+    );
+    final monthStart = DateTime(now.year, now.month, 1);
+    final nextMonthStart = DateTime(now.year, now.month + 1, 1);
+    final prevMonthStart = DateTime(now.year, now.month - 1, 1);
+    final thisMonthShifts = data.shifts.where((s) {
+      if (activeWorkplaceId != null && s.workplaceId != activeWorkplaceId) {
+        return false;
+      }
+      return !s.date.isBefore(monthStart) && s.date.isBefore(nextMonthStart);
+    }).toList();
+    final prevMonthEarnings = data.shifts
+        .where((s) {
+          if (activeWorkplaceId != null && s.workplaceId != activeWorkplaceId) {
+            return false;
+          }
+          return !s.date.isBefore(prevMonthStart) &&
+              s.date.isBefore(monthStart);
+        })
+        .fold<int>(0, (sum, s) => sum + s.earningsMinor);
+    final thisMonthEarnings = thisMonthShifts.fold<int>(
+      0,
+      (sum, s) => sum + s.earningsMinor,
+    );
+    final workingThisMonth = thisMonthShifts
+        .where((s) => s.kind.isWorking && s.earningsMinor > 0)
+        .toList();
+    final avgPerShiftMinor = workingThisMonth.isEmpty
+        ? activePayment.dailyRateMinor
+        : (workingThisMonth.fold<int>(0, (s, e) => s + e.earningsMinor) /
+                  workingThisMonth.length)
+              .round();
+    const scheduleService = ScheduleService();
+    var remainingScheduledShifts = 0;
+    for (
+      var d = DateTime(now.year, now.month, now.day).add(const Duration(days: 1));
+      d.isBefore(nextMonthStart);
+      d = d.add(const Duration(days: 1))
+    ) {
+      final hasShift = thisMonthShifts.any(
+        (s) =>
+            s.date.year == d.year &&
+            s.date.month == d.month &&
+            s.date.day == d.day,
+      );
+      if (!hasShift && scheduleService.isWorkDay(activeSchedule, d)) {
+        remainingScheduledShifts++;
+      }
+    }
+    final monthForecastMinor =
+        thisMonthEarnings + remainingScheduledShifts * avgPerShiftMinor;
+    final prevDeltaPercent = prevMonthEarnings > 0
+        ? ((thisMonthEarnings - prevMonthEarnings) / prevMonthEarnings * 100)
+        : null;
     final taxBreakdown = finance.calculateTax(earnings, activePayment);
     // Суммарные отработанные часы за период (с учётом перерыва)
     final totalHours = workingShifts.fold<double>(
@@ -1330,6 +1391,54 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                 ],
               );
             },
+          ),
+          const SizedBox(height: 16),
+          CraftCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.trending_up_rounded,
+                      size: 18,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        strings.isRu
+                            ? 'Прогноз месяца и сравнение'
+                            : 'Month Forecast & Comparison',
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                _SummaryLine(
+                  label: strings.isRu
+                      ? 'Осталось смен по графику'
+                      : 'Scheduled shifts left',
+                  value: '$remainingScheduledShifts',
+                ),
+                const SizedBox(height: 6),
+                _SummaryLine(
+                  label: strings.isRu ? 'Прогноз на конец месяца' : 'Month-end forecast',
+                  value: money(data, monthForecastMinor),
+                  emphasized: true,
+                  hidden: data.settings.privacyHidden,
+                ),
+                const SizedBox(height: 6),
+                _SummaryLine(
+                  label: strings.isRu ? 'Прошлый месяц (итого)' : 'Previous month (total)',
+                  value: prevDeltaPercent == null
+                      ? money(data, prevMonthEarnings)
+                      : '${money(data, prevMonthEarnings)} (${prevDeltaPercent >= 0 ? '+' : ''}${prevDeltaPercent.toStringAsFixed(0)}%)',
+                  hidden: data.settings.privacyHidden,
+                ),
+              ],
+            ),
           ),
           if (modules.reportsAndTaxEnabled) ...[
             const SizedBox(height: 16),
@@ -3412,6 +3521,50 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
               strings.isRu ? 'ru_RU' : 'en_US',
             ).format(widget.date),
           ),
+          if (widget.existing == null &&
+              widget.data.shifts.any((s) => s.kind.isWorking)) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: ActionChip(
+                avatar: const Icon(Icons.history_rounded, size: 16),
+                label: Text(
+                  strings.isRu ? 'Как в прошлую смену' : 'Copy last shift',
+                ),
+                onPressed: () {
+                  final last = [...widget.data.shifts]
+                    ..sort((a, b) => b.date.compareTo(a.date));
+                  final src = last.where((s) => s.kind.isWorking).firstOrNull;
+                  if (src == null) return;
+                  setState(() {
+                    start = DateTime(
+                      widget.date.year,
+                      widget.date.month,
+                      widget.date.day,
+                      src.actualStart.hour,
+                      src.actualStart.minute,
+                    );
+                    end = DateTime(
+                      widget.date.year,
+                      widget.date.month,
+                      widget.date.day,
+                      src.actualEnd.hour,
+                      src.actualEnd.minute,
+                    );
+                    revenue.text = src.revenueMinor > 0
+                        ? (src.revenueMinor / 100).toStringAsFixed(2)
+                        : '';
+                    breakMinutesCtrl.text = src.breakMinutes > 0
+                        ? '${src.breakMinutes}'
+                        : '';
+                    tipsCtrl.text = src.tipsMinor > 0
+                        ? (src.tipsMinor / 100).toStringAsFixed(2)
+                        : '';
+                  });
+                },
+              ),
+            ),
+          ],
           if (absencesEnabled) ...[
             const SizedBox(height: 12),
             Wrap(
@@ -3518,7 +3671,7 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
                     decoration: InputDecoration(
                       labelText: strings.customHourlyRateLabel,
                       prefixIcon: const Icon(Icons.schedule_rounded),
-                      suffixText: '₽/ч',
+                      suffixText: strings.isRu ? '₽/ч' : 'RUB/h',
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -4356,7 +4509,7 @@ class _InlineShiftCompletionFormState
                       decoration: InputDecoration(
                         labelText: strings.customHourlyRateLabel,
                         prefixIcon: const Icon(Icons.schedule_rounded),
-                        suffixText: '₽/ч',
+                        suffixText: strings.isRu ? '₽/ч' : 'RUB/h',
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -5589,7 +5742,7 @@ Future<void> _editPayment(
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
                     labelText: strings.hourlyRateLabel,
-                    suffixText: '₽/ч',
+                    suffixText: strings.isRu ? '₽/ч' : 'RUB/h',
                   ),
                 ),
                 const SizedBox(height: 12),
