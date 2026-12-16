@@ -187,6 +187,13 @@ class _LiveShiftTimerCardState extends ConsumerState<LiveShiftTimerCard> {
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
+              const SizedBox(width: 4),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: strings.timerDiscardLabel,
+                icon: const Icon(Icons.close_rounded, size: 18),
+                onPressed: controller.stopAndClearShiftTimer,
+              ),
             ],
           ),
           const SizedBox(height: 10),
@@ -248,12 +255,6 @@ class _LiveShiftTimerCardState extends ConsumerState<LiveShiftTimerCard> {
                     );
                   },
                 ),
-              ),
-              const SizedBox(width: 6),
-              IconButton(
-                tooltip: strings.timerDiscardLabel,
-                icon: const Icon(Icons.close_rounded),
-                onPressed: controller.stopAndClearShiftTimer,
               ),
             ],
           ),

@@ -87,8 +87,15 @@ class HomePage extends ConsumerWidget {
     final completionDate = isYesterdayOvernightActive
         ? yesterday
         : (planned && existing == null ? today : pendingDay);
+    final timerActive =
+        modules.timerEnabled && data.settings.activeShiftTimer != null;
     final primaryGoal = modules.goalsEnabled && data.goals.isNotEmpty
-        ? data.goals.first
+        ? (activeWorkplaceId == null
+              ? data.goals.first
+              : (data.goals
+                        .where((g) => g.workplaceId == activeWorkplaceId)
+                        .firstOrNull ??
+                    data.goals.first))
         : null;
     return PageScaffold(
       title: strings.home,
@@ -137,17 +144,21 @@ class HomePage extends ConsumerWidget {
           StaggeredEntrance(
             index: 2,
             child: HeroCard(
-              title: planned
-                  ? (active
-                        ? (strings.isRu ? 'Смена идёт' : 'Shift in progress')
-                        : (strings.isRu ? 'Рабочий день' : 'Work day'))
+              title: timerActive || (planned && active)
+                  ? (strings.isRu ? 'Смена идёт' : 'Shift in progress')
+                  : planned
+                  ? (strings.isRu ? 'Рабочий день' : 'Work day')
                   : (strings.isRu ? 'Сегодня выходной' : 'Day off'),
-              subtitle: planned
+              subtitle: timerActive && !planned
+                  ? (strings.isRu
+                        ? 'Начата в ${DateFormat('HH:mm').format(data.settings.activeShiftTimer!.startedAt)}'
+                        : 'Started at ${DateFormat('HH:mm').format(data.settings.activeShiftTimer!.startedAt)}')
+                  : planned
                   ? '${activeSchedule.start.format()} – ${activeSchedule.end.format()}'
                   : (strings.isRu
                         ? 'Следующая смена появится в календаре'
                         : 'Your next shift is in the calendar'),
-              icon: planned
+              icon: planned || timerActive
                   ? Icons.work_history_outlined
                   : Icons.weekend_outlined,
             ),

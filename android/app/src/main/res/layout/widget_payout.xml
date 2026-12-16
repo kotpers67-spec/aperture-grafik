@@ -35,37 +35,55 @@
                 android:includeFontPadding="false"
                 android:letterSpacing="0.08"
                 android:maxLines="1"
-                android:text="APERTURE GRAFIK"
+                android:text="@string/widget_preview_brand"
                 android:textColor="#FFD92B2B"
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
-            <TextView
-                android:id="@+id/widget_workplace_badge"
+            <RelativeLayout
+                android:id="@+id/widget_workplace_badge_wrap"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:ellipsize="end"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:paddingHorizontal="7dp"
-                android:paddingVertical="2dp"
-                android:textColor="#FFF5F4F0"
-                android:textSize="10sp"
-                android:textStyle="bold"
-                android:visibility="gone" />
+                android:layout_marginStart="8dp">
+
+                <ImageView
+                    android:id="@+id/widget_workplace_badge_bg"
+                    android:layout_width="0dp"
+                    android:layout_height="0dp"
+                    android:layout_alignStart="@id/widget_workplace_badge"
+                    android:layout_alignTop="@id/widget_workplace_badge"
+                    android:layout_alignEnd="@id/widget_workplace_badge"
+                    android:layout_alignBottom="@id/widget_workplace_badge"
+                    android:importantForAccessibility="no"
+                    android:scaleType="fitXY"
+                    android:src="@drawable/widget_preview_badge_bg" />
+
+                <TextView
+                    android:id="@+id/widget_workplace_badge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:paddingHorizontal="8dp"
+                    android:paddingVertical="3dp"
+                    android:text="@string/widget_preview_workplace"
+                    android:textColor="#FFF5F4F0"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+            </RelativeLayout>
         </LinearLayout>
 
         <TextView
             android:id="@+id/widget_shift_line"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="7dp"
             android:ellipsize="end"
             android:fontFeatureSettings="tnum"
             android:includeFontPadding="false"
-            android:maxLines="2"
-            android:text="Aperture Grafik"
+            android:maxLines="1"
+            android:text="@string/widget_preview_shift_line"
             android:textColor="#FFF5F4F0"
             android:textSize="15sp"
             android:textStyle="bold" />
@@ -74,11 +92,12 @@
             android:id="@+id/widget_money_line"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="5dp"
             android:ellipsize="end"
             android:fontFeatureSettings="tnum"
             android:includeFontPadding="false"
             android:maxLines="1"
+            android:text="@string/widget_preview_money_line"
             android:textColor="#FFE2E8F0"
             android:textSize="13sp"
             android:textStyle="bold" />
@@ -92,6 +111,7 @@
             android:fontFeatureSettings="tnum"
             android:includeFontPadding="false"
             android:maxLines="1"
+            android:text="@string/widget_preview_payout_line"
             android:textColor="#FF94A3B8"
             android:textSize="12sp" />
     </LinearLayout>

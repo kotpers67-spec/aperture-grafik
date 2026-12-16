@@ -49,7 +49,7 @@ class LauncherAndWidgetsSection extends ConsumerWidget {
             crossAxisCount: 3,
             crossAxisSpacing: 10,
             mainAxisSpacing: 10,
-            mainAxisExtent: 104,
+            mainAxisExtent: 112,
           ),
           itemBuilder: (context, idx) {
             final iconStyle = LauncherIconStyle.values[idx];
@@ -127,14 +127,17 @@ class LauncherAndWidgetsSection extends ConsumerWidget {
           const SizedBox(height: 8),
           CraftCard(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            child: SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              secondary: Icon(Icons.dark_mode_outlined, color: scheme.primary),
-              title: Text(strings.widgetDarkFollowAppLabel),
-              value: data.settings.widgetDarkModeFollowApp,
-              onChanged: (v) => controller.setWidgetStyleSync(
-                data.settings.widgetStyleSync,
-                darkFollowApp: v,
+            child: Material(
+              type: MaterialType.transparency,
+              child: SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: Icon(Icons.dark_mode_outlined, color: scheme.primary),
+                title: Text(strings.widgetDarkFollowAppLabel),
+                value: data.settings.widgetDarkModeFollowApp,
+                onChanged: (v) => controller.setWidgetStyleSync(
+                  data.settings.widgetStyleSync,
+                  darkFollowApp: v,
+                ),
               ),
             ),
           ),

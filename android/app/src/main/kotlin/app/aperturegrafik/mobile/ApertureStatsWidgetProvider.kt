@@ -94,14 +94,20 @@ class ApertureStatsWidgetProvider : AppWidgetProvider() {
                     if (snap.isRussian) "Только расписание" else "Schedule only",
                 )
             } else {
-                val earningsText = snap.monthEarnings.ifBlank {
-                    snap.moneyLine.ifBlank { "—" }
+                val earningsText = if (!snap.hasSyncedData) {
+                    "0"
+                } else {
+                    snap.monthEarnings.ifBlank { snap.moneyLine.ifBlank { "—" } }
                 }
                 views.setTextViewText(R.id.widget_month_earnings, earningsText)
 
-                val hoursDisplay = listOf(snap.workedHours, snap.shiftsCount)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" • ")
+                val hoursDisplay = if (!snap.hasSyncedData) {
+                    if (snap.isRussian) "Откройте приложение" else "Open app to sync"
+                } else {
+                    listOf(snap.workedHours, snap.shiftsCount)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" • ")
+                }
                 if (hoursDisplay.isNotBlank()) {
                     views.setViewVisibility(R.id.widget_worked_hours, View.VISIBLE)
                     views.setTextViewText(R.id.widget_worked_hours, hoursDisplay)
@@ -120,9 +126,13 @@ class ApertureStatsWidgetProvider : AppWidgetProvider() {
                 )
                 views.setImageViewBitmap(R.id.widget_goal_progress_bar, bar)
 
-                val paceDisplay = listOf(snap.goalRemaining, snap.paceText)
-                    .firstOrNull { it.isNotBlank() }
-                    ?: snap.goalText
+                val paceDisplay = if (!snap.hasSyncedData) {
+                    if (snap.isRussian) "Цель обновится при входе" else "Goal syncs on open"
+                } else {
+                    listOf(snap.goalRemaining, snap.paceText)
+                        .firstOrNull { it.isNotBlank() }
+                        ?: snap.goalText
+                }
                 if (paceDisplay.isNotBlank()) {
                     views.setViewVisibility(R.id.widget_goal_pace, View.VISIBLE)
                     views.setTextViewText(R.id.widget_goal_pace, paceDisplay)

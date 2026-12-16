@@ -3,9 +3,16 @@ import 'package:aperture_grafik/core/theme/app_theme.dart';
 import 'package:aperture_grafik/data/app_repository.dart';
 import 'package:aperture_grafik/domain/models.dart';
 import 'package:aperture_grafik/presentation/app_shell.dart';
+import 'package:aperture_grafik/presentation/features/calendar/schedule_share_sheet.dart';
+import 'package:aperture_grafik/presentation/features/expenses/expenses_sheet.dart';
+import 'package:aperture_grafik/presentation/features/goals/goals_page.dart';
+import 'package:aperture_grafik/presentation/features/reports/reports_sheet.dart';
 import 'package:aperture_grafik/presentation/features/settings/formula_builder_sheet.dart';
+import 'package:aperture_grafik/presentation/features/shifts/live_shift_timer_card.dart';
+import 'package:aperture_grafik/presentation/features/workplaces/workplaces_sheet.dart';
 import 'package:aperture_grafik/shared/widgets/craft_selectors.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -349,5 +356,226 @@ void main() {
 
       expect(tester.takeException(), isNull);
     });
+  });
+
+  group('v0.6.2 Full 360dpNarrow & 1.3x TextScale Layout Audit', () {
+    void assertCleanRender(WidgetTester tester, String tag) {
+      expect(tester.takeException(), isNull, reason: '$tag threw exception');
+      for (final element in find.byType(RichText).evaluate()) {
+        final ro = element.renderObject;
+        if (ro is RenderParagraph && ro.hasSize) {
+          final txt = ro.text.toPlainText().trim();
+          if (txt.length >= 5) {
+            expect(
+              ro.size.width,
+              greaterThanOrEqualTo(24.0),
+              reason: '$tag squeezed text into vertical strip: "$txt"',
+            );
+          }
+        }
+      }
+    }
+
+    AppState fullState() {
+      final now = DateTime.now();
+      final base = AppState.initial();
+      return base.copyWith(
+        settings: base.settings.copyWith(
+          onboardingComplete: true,
+          language: AppLanguage.russian,
+          shiftAnimationsEnabled: false,
+          activeWorkplaceId: 'wp-1',
+          activeShiftTimer: ActiveShiftTimer(
+            id: 'timer-1',
+            startedAt: now.subtract(const Duration(hours: 2, minutes: 15)),
+            accumulatedPauseSeconds: 600,
+            workplaceId: 'wp-1',
+          ),
+        ),
+        payment: const PaymentSettings(
+          dailyRateMinor: 350000,
+          hourlyRateMinor: 45000,
+          revenuePercent: 6,
+          trackRevenue: true,
+          advanceDay: 30,
+          salaryDay: 15,
+        ),
+        workplaces: [
+          Workplace(
+            id: 'wp-1',
+            name: 'Основная точка',
+            colorValue: 0xFFD92B2B,
+            schedule: base.schedule,
+            payment: const PaymentSettings(
+              dailyRateMinor: 350000,
+              hourlyRateMinor: 45000,
+              revenuePercent: 6,
+              trackRevenue: true,
+              advanceDay: 30,
+              salaryDay: 15,
+            ),
+          ),
+        ],
+        goals: [
+          FinancialGoal(
+            id: 'g-1',
+            title: 'Новый ноутбук',
+            targetMinor: 8500000,
+            deadline: DateTime(now.year, now.month + 1, 1),
+            createdAt: now,
+            workplaceId: 'wp-1',
+          ),
+        ],
+        expenses: [
+          Expense(
+            id: 'e-1',
+            date: now,
+            amountMinor: 18000,
+            category: ExpenseCategory.transport,
+            comment: 'Дорога до смены',
+            createdAt: now,
+            updatedAt: now,
+            workplaceId: 'wp-1',
+          ),
+        ],
+        recurringExpenses: const [
+          RecurringExpenseRule(
+            id: 're-1',
+            title: 'Обед на смене',
+            category: ExpenseCategory.food,
+            amountMinor: 35000,
+            frequency: RecurringExpenseFrequency.perShift,
+            workplaceId: 'wp-1',
+          ),
+        ],
+      );
+    }
+
+    testWidgets(
+      'All pages and commercial sheets render with 0 overflow and 0 vertical text squish on 360dp',
+      (tester) async {
+        tester.view.physicalSize = const Size(720, 1280); // 360x640 dp
+        tester.view.devicePixelRatio = 2.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final data = fullState();
+        final repo = _InMemoryAppRepository(data);
+        final container = ProviderContainer(
+          overrides: [appRepositoryProvider.overrideWithValue(repo)],
+        );
+        addTearDown(container.dispose);
+
+        Future<void> pumpNarrow(Widget child) async {
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                key: UniqueKey(),
+                theme: AppTheme.forMode(AppThemeMode.standard),
+                builder: (context, inner) => MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(textScaler: const TextScaler.linear(1.3)),
+                  child: inner!,
+                ),
+                home: child,
+              ),
+            ),
+          );
+          await tester.pump(const Duration(milliseconds: 350));
+        }
+
+        // 1. HomePage + scrolled LiveShiftTimerCard + GoalSummaryCard
+        await pumpNarrow(HomePage(data: data));
+        assertCleanRender(tester, 'HomePage-top');
+        await tester.scrollUntilVisible(
+          find.byType(LiveShiftTimerCard),
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.byType(LiveShiftTimerCard), findsOneWidget);
+        assertCleanRender(tester, 'HomePage+Timer');
+
+        // 2. CalendarPage with bulk selection panel visible
+        await pumpNarrow(CalendarPage(data: data));
+        await tester.tap(find.byIcon(Icons.checklist_rounded));
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.tap(find.text('15').first);
+        await tester.pump(const Duration(milliseconds: 250));
+        assertCleanRender(tester, 'CalendarPage+Bulk');
+
+        // 3. StatisticsPage
+        await pumpNarrow(StatisticsPage(data: data));
+        assertCleanRender(tester, 'StatisticsPage');
+
+        // 4. ProfilePage scrolled to Launcher & Widgets section
+        await pumpNarrow(ProfilePage(data: data));
+        assertCleanRender(tester, 'ProfilePage-top');
+        await tester.drag(find.byType(ListView).first, const Offset(0, -600));
+        await tester.pump(const Duration(milliseconds: 250));
+        assertCleanRender(tester, 'ProfilePage-mid');
+        await tester.drag(find.byType(ListView).first, const Offset(0, -600));
+        await tester.pump(const Duration(milliseconds: 250));
+        assertCleanRender(tester, 'ProfilePage-bottom');
+
+        // 5. GoalsPage
+        await pumpNarrow(const GoalsPage());
+        assertCleanRender(tester, 'GoalsPage');
+
+        // 6. Modal commercial sheets: Expenses, Reports, Workplaces, Share, Editors
+        Future<void> pumpAndOpenSheet(
+          String name,
+          Future<void> Function(BuildContext, WidgetRef) opener,
+        ) async {
+          await pumpNarrow(
+            Scaffold(
+              body: Consumer(
+                builder: (context, ref, _) => Center(
+                  child: ElevatedButton(
+                    onPressed: () => opener(context, ref),
+                    child: const Text('OPEN_SHEET'),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.tap(find.text('OPEN_SHEET'));
+          await tester.pump(const Duration(milliseconds: 350));
+          assertCleanRender(tester, name);
+        }
+
+        await pumpAndOpenSheet(
+          'ExpensesSheet',
+          (ctx, r) => showExpensesSheet(ctx, r),
+        );
+        await pumpAndOpenSheet(
+          'ReportsSheet',
+          (ctx, r) => showReportsSheet(ctx, r),
+        );
+        await pumpAndOpenSheet(
+          'WorkplacesSheet',
+          (ctx, r) => showWorkplacesSheet(ctx, r),
+        );
+        await pumpAndOpenSheet(
+          'ScheduleShareSheet',
+          (ctx, r) => showScheduleShareSheet(ctx, r, month: DateTime.now()),
+        );
+        await pumpAndOpenSheet(
+          'ShiftEditor',
+          (ctx, _) => showShiftEditor(
+            ctx,
+            data: data,
+            date: DateTime.now(),
+            kind: ShiftKind.scheduled,
+          ),
+        );
+        await pumpAndOpenSheet(
+          'PayoutEditor',
+          (ctx, _) => showPayoutEditor(ctx, data: data),
+        );
+      },
+    );
   });
 }

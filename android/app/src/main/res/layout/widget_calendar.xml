@@ -15,6 +15,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:gravity="center_vertical"
         android:orientation="vertical"
         android:paddingHorizontal="16dp"
         android:paddingVertical="14dp">
@@ -34,147 +35,129 @@
                 android:includeFontPadding="false"
                 android:letterSpacing="0.08"
                 android:maxLines="1"
-                android:text="APERTURE GRAFIK"
+                android:text="@string/widget_preview_brand"
                 android:textColor="#FFD92B2B"
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
-            <TextView
-                android:id="@+id/widget_workplace_badge"
+            <RelativeLayout
+                android:id="@+id/widget_workplace_badge_wrap"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:ellipsize="end"
-                android:includeFontPadding="false"
-                android:maxLines="1"
-                android:paddingHorizontal="7dp"
-                android:paddingVertical="2dp"
-                android:textColor="#FFF5F4F0"
-                android:textSize="10sp"
-                android:textStyle="bold"
-                android:visibility="gone" />
+                android:layout_marginStart="8dp">
+
+                <ImageView
+                    android:id="@+id/widget_workplace_badge_bg"
+                    android:layout_width="0dp"
+                    android:layout_height="0dp"
+                    android:layout_alignStart="@id/widget_workplace_badge"
+                    android:layout_alignTop="@id/widget_workplace_badge"
+                    android:layout_alignEnd="@id/widget_workplace_badge"
+                    android:layout_alignBottom="@id/widget_workplace_badge"
+                    android:importantForAccessibility="no"
+                    android:scaleType="fitXY"
+                    android:src="@drawable/widget_preview_badge_bg" />
+
+                <TextView
+                    android:id="@+id/widget_workplace_badge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:paddingHorizontal="8dp"
+                    android:paddingVertical="3dp"
+                    android:text="@string/widget_preview_workplace"
+                    android:textColor="#FFF5F4F0"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+            </RelativeLayout>
         </LinearLayout>
 
-        <!-- 7-Day Strip -->
+        <!-- 7-Day Strip (fixed balanced height so preview/widget have zero vertical void) -->
         <LinearLayout
             android:id="@+id/widget_week_strip"
             android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_marginTop="8dp"
-            android:layout_weight="1"
+            android:layout_height="58dp"
+            android:layout_marginTop="10dp"
             android:baselineAligned="false"
             android:gravity="center"
             android:orientation="horizontal">
 
-            <LinearLayout
-                android:id="@+id/day_0_box"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_marginEnd="3dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:orientation="vertical"
-                android:paddingVertical="4dp">
-                <TextView android:id="@+id/day_0_wd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:text="Пн" android:textColor="#FF94A3B8" android:textSize="10sp" />
-                <TextView android:id="@+id/day_0_num" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFeatureSettings="tnum" android:includeFontPadding="false" android:maxLines="1" android:text="1" android:textColor="#FFF5F4F0" android:textSize="13sp" android:textStyle="bold" />
-                <ImageView android:id="@+id/day_0_dot" android:layout_width="14dp" android:layout_height="4dp" android:layout_marginTop="4dp" android:importantForAccessibility="no" android:scaleType="fitXY" />
-            </LinearLayout>
+            <FrameLayout android:id="@+id/day_0_box" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginEnd="3dp" android:layout_weight="1">
+                <ImageView android:id="@+id/day_0_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_preview_day_today_bg" />
+                <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical">
+                    <TextView android:id="@+id/day_0_wd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:text="@string/widget_preview_wd_0" android:textColor="#FFD92B2B" android:textSize="10sp" android:textStyle="bold" />
+                    <TextView android:id="@+id/day_0_num" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFeatureSettings="tnum" android:includeFontPadding="false" android:maxLines="1" android:text="16" android:textColor="#FFF5F4F0" android:textSize="13sp" android:textStyle="bold" />
+                    <ImageView android:id="@+id/day_0_dot" android:layout_width="14dp" android:layout_height="4dp" android:layout_marginTop="4dp" android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_preview_dot_accent" />
+                </LinearLayout>
+            </FrameLayout>
 
-            <LinearLayout
-                android:id="@+id/day_1_box"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_marginHorizontal="2dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:orientation="vertical"
-                android:paddingVertical="4dp">
-                <TextView android:id="@+id/day_1_wd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:text="Вт" android:textColor="#FF94A3B8" android:textSize="10sp" />
-                <TextView android:id="@+id/day_1_num" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFeatureSettings="tnum" android:includeFontPadding="false" android:maxLines="1" android:text="2" android:textColor="#FFF5F4F0" android:textSize="13sp" android:textStyle="bold" />
-                <ImageView android:id="@+id/day_1_dot" android:layout_width="14dp" android:layout_height="4dp" android:layout_marginTop="4dp" android:importantForAccessibility="no" android:scaleType="fitXY" />
-            </LinearLayout>
+            <FrameLayout android:id="@+id/day_1_box" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="2dp" android:layout_weight="1">
+                <ImageView android:id="@+id/day_1_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_preview_day_bg" />
+                <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical">
+                    <TextView android:id="@+id/day_1_wd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:text="@string/widget_preview_wd_1" android:textColor="#FF94A3B8" android:textSize="10sp" />
+                    <TextView android:id="@+id/day_1_num" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFeatureSettings="tnum" android:includeFontPadding="false" android:maxLines="1" android:text="17" android:textColor="#FFE2E8F0" android:textSize="13sp" android:textStyle="bold" />
+                    <ImageView android:id="@+id/day_1_dot" android:layout_width="14dp" android:layout_height="4dp" android:layout_marginTop="4dp" android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_preview_dot_accent" />
+                </LinearLayout>
+            </FrameLayout>
 
-            <LinearLayout
-                android:id="@+id/day_2_box"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_marginHorizontal="2dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:orientation="vertical"
-                android:paddingVertical="4dp">
-                <TextView android:id="@+id/day_2_wd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:text="Ср" android:textColor="#FF94A3B8" android:textSize="10sp" />
-                <TextView android:id="@+id/day_2_num" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFeatureSettings="tnum" android:includeFontPadding="false" android:maxLines="1" android:text="3" android:textColor="#FFF5F4F0" android:textSize="13sp" android:textStyle="bold" />
-                <ImageView android:id="@+id/day_2_dot" android:layout_width="14dp" android:layout_height="4dp" android:layout_marginTop="4dp" android:importantForAccessibility="no" android:scaleType="fitXY" />
-            </LinearLayout>
+            <FrameLayout android:id="@+id/day_2_box" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="2dp" android:layout_weight="1">
+                <ImageView android:id="@+id/day_2_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_preview_day_bg" />
+                <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical">
+                    <TextView android:id="@+id/day_2_wd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:text="@string/widget_preview_wd_2" android:textColor="#FF94A3B8" android:textSize="10sp" />
+                    <TextView android:id="@+id/day_2_num" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFeatureSettings="tnum" android:includeFontPadding="false" android:maxLines="1" android:text="18" android:textColor="#FF94A3B8" android:textSize="13sp" android:textStyle="bold" />
+                    <ImageView android:id="@+id/day_2_dot" android:layout_width="14dp" android:layout_height="4dp" android:layout_marginTop="4dp" android:importantForAccessibility="no" android:scaleType="fitXY" android:visibility="invisible" />
+                </LinearLayout>
+            </FrameLayout>
 
-            <LinearLayout
-                android:id="@+id/day_3_box"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_marginHorizontal="2dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:orientation="vertical"
-                android:paddingVertical="4dp">
-                <TextView android:id="@+id/day_3_wd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:text="Чт" android:textColor="#FF94A3B8" android:textSize="10sp" />
-                <TextView android:id="@+id/day_3_num" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFeatureSettings="tnum" android:includeFontPadding="false" android:maxLines="1" android:text="4" android:textColor="#FFF5F4F0" android:textSize="13sp" android:textStyle="bold" />
-                <ImageView android:id="@+id/day_3_dot" android:layout_width="14dp" android:layout_height="4dp" android:layout_marginTop="4dp" android:importantForAccessibility="no" android:scaleType="fitXY" />
-            </LinearLayout>
+            <FrameLayout android:id="@+id/day_3_box" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="2dp" android:layout_weight="1">
+                <ImageView android:id="@+id/day_3_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_preview_day_bg" />
+                <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical">
+                    <TextView android:id="@+id/day_3_wd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:text="@string/widget_preview_wd_3" android:textColor="#FF94A3B8" android:textSize="10sp" />
+                    <TextView android:id="@+id/day_3_num" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFeatureSettings="tnum" android:includeFontPadding="false" android:maxLines="1" android:text="19" android:textColor="#FF94A3B8" android:textSize="13sp" android:textStyle="bold" />
+                    <ImageView android:id="@+id/day_3_dot" android:layout_width="14dp" android:layout_height="4dp" android:layout_marginTop="4dp" android:importantForAccessibility="no" android:scaleType="fitXY" android:visibility="invisible" />
+                </LinearLayout>
+            </FrameLayout>
 
-            <LinearLayout
-                android:id="@+id/day_4_box"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_marginHorizontal="2dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:orientation="vertical"
-                android:paddingVertical="4dp">
-                <TextView android:id="@+id/day_4_wd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:text="Пт" android:textColor="#FF94A3B8" android:textSize="10sp" />
-                <TextView android:id="@+id/day_4_num" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFeatureSettings="tnum" android:includeFontPadding="false" android:maxLines="1" android:text="5" android:textColor="#FFF5F4F0" android:textSize="13sp" android:textStyle="bold" />
-                <ImageView android:id="@+id/day_4_dot" android:layout_width="14dp" android:layout_height="4dp" android:layout_marginTop="4dp" android:importantForAccessibility="no" android:scaleType="fitXY" />
-            </LinearLayout>
+            <FrameLayout android:id="@+id/day_4_box" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="2dp" android:layout_weight="1">
+                <ImageView android:id="@+id/day_4_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_preview_day_bg" />
+                <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical">
+                    <TextView android:id="@+id/day_4_wd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:text="@string/widget_preview_wd_4" android:textColor="#FF94A3B8" android:textSize="10sp" />
+                    <TextView android:id="@+id/day_4_num" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFeatureSettings="tnum" android:includeFontPadding="false" android:maxLines="1" android:text="20" android:textColor="#FFE2E8F0" android:textSize="13sp" android:textStyle="bold" />
+                    <ImageView android:id="@+id/day_4_dot" android:layout_width="14dp" android:layout_height="4dp" android:layout_marginTop="4dp" android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_preview_dot_accent" />
+                </LinearLayout>
+            </FrameLayout>
 
-            <LinearLayout
-                android:id="@+id/day_5_box"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_marginHorizontal="2dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:orientation="vertical"
-                android:paddingVertical="4dp">
-                <TextView android:id="@+id/day_5_wd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:text="Сб" android:textColor="#FF94A3B8" android:textSize="10sp" />
-                <TextView android:id="@+id/day_5_num" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFeatureSettings="tnum" android:includeFontPadding="false" android:maxLines="1" android:text="6" android:textColor="#FFF5F4F0" android:textSize="13sp" android:textStyle="bold" />
-                <ImageView android:id="@+id/day_5_dot" android:layout_width="14dp" android:layout_height="4dp" android:layout_marginTop="4dp" android:importantForAccessibility="no" android:scaleType="fitXY" />
-            </LinearLayout>
+            <FrameLayout android:id="@+id/day_5_box" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="2dp" android:layout_weight="1">
+                <ImageView android:id="@+id/day_5_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_preview_day_bg" />
+                <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical">
+                    <TextView android:id="@+id/day_5_wd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:text="@string/widget_preview_wd_5" android:textColor="#FF94A3B8" android:textSize="10sp" />
+                    <TextView android:id="@+id/day_5_num" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFeatureSettings="tnum" android:includeFontPadding="false" android:maxLines="1" android:text="21" android:textColor="#FFE2E8F0" android:textSize="13sp" android:textStyle="bold" />
+                    <ImageView android:id="@+id/day_5_dot" android:layout_width="14dp" android:layout_height="4dp" android:layout_marginTop="4dp" android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_preview_dot_extra" />
+                </LinearLayout>
+            </FrameLayout>
 
-            <LinearLayout
-                android:id="@+id/day_6_box"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_marginStart="3dp"
-                android:layout_weight="1"
-                android:gravity="center"
-                android:orientation="vertical"
-                android:paddingVertical="4dp">
-                <TextView android:id="@+id/day_6_wd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:text="Вс" android:textColor="#FF94A3B8" android:textSize="10sp" />
-                <TextView android:id="@+id/day_6_num" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFeatureSettings="tnum" android:includeFontPadding="false" android:maxLines="1" android:text="7" android:textColor="#FFF5F4F0" android:textSize="13sp" android:textStyle="bold" />
-                <ImageView android:id="@+id/day_6_dot" android:layout_width="14dp" android:layout_height="4dp" android:layout_marginTop="4dp" android:importantForAccessibility="no" android:scaleType="fitXY" />
-            </LinearLayout>
+            <FrameLayout android:id="@+id/day_6_box" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginStart="3dp" android:layout_weight="1">
+                <ImageView android:id="@+id/day_6_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_preview_day_bg" />
+                <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical">
+                    <TextView android:id="@+id/day_6_wd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:text="@string/widget_preview_wd_6" android:textColor="#FF94A3B8" android:textSize="10sp" />
+                    <TextView android:id="@+id/day_6_num" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:fontFeatureSettings="tnum" android:includeFontPadding="false" android:maxLines="1" android:text="22" android:textColor="#FF94A3B8" android:textSize="13sp" android:textStyle="bold" />
+                    <ImageView android:id="@+id/day_6_dot" android:layout_width="14dp" android:layout_height="4dp" android:layout_marginTop="4dp" android:importantForAccessibility="no" android:scaleType="fitXY" android:visibility="invisible" />
+                </LinearLayout>
+            </FrameLayout>
         </LinearLayout>
 
         <TextView
             android:id="@+id/widget_shift_line"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="12dp"
             android:ellipsize="end"
             android:fontFeatureSettings="tnum"
             android:includeFontPadding="false"
             android:maxLines="1"
-            android:text="Aperture Grafik"
+            android:text="@string/widget_preview_shift_line"
             android:textColor="#FFF5F4F0"
             android:textSize="14sp"
             android:textStyle="bold" />
@@ -183,19 +166,21 @@
             android:id="@+id/widget_goal_progress_bar"
             android:layout_width="match_parent"
             android:layout_height="8dp"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="8dp"
             android:importantForAccessibility="no"
-            android:scaleType="fitXY" />
+            android:scaleType="fitXY"
+            android:src="@drawable/widget_preview_progress" />
 
         <TextView
             android:id="@+id/widget_goal_text"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
+            android:layout_marginTop="6dp"
             android:ellipsize="end"
             android:fontFeatureSettings="tnum"
             android:includeFontPadding="false"
             android:maxLines="1"
+            android:text="@string/widget_preview_goal_text"
             android:textColor="#FF94A3B8"
             android:textSize="11sp" />
     </LinearLayout>

@@ -19,4 +19,24 @@
     <string name="widget_calendar_description">7-day shift strip, next shift, and monthly goal progress</string>
     <string name="widget_stats_label">Month Stats (2×2)</string>
     <string name="widget_stats_description">Month earnings, worked hours, and pace to goal</string>
+
+    <!-- Widget Picker Preview Samples -->
+    <string name="widget_preview_brand">APERTURE GRAFIK</string>
+    <string name="widget_preview_status_today">TODAY · SHIFT</string>
+    <string name="widget_preview_workplace">Main</string>
+    <string name="widget_preview_shift_time">09:00–21:00</string>
+    <string name="widget_preview_shift_line">Today • 09:00–21:00</string>
+    <string name="widget_preview_money_line">Month: $1,840</string>
+    <string name="widget_preview_payout_line">Advance: $760 (25.12)</string>
+    <string name="widget_preview_month_amount">$1,840</string>
+    <string name="widget_preview_hours">132h • 11 shifts</string>
+    <string name="widget_preview_goal_text">Goal: $1,840 / $2,700 (68%)</string>
+    <string name="widget_preview_goal_pace">$860 left • $95/shift</string>
+    <string name="widget_preview_wd_0">Mo</string>
+    <string name="widget_preview_wd_1">Tu</string>
+    <string name="widget_preview_wd_2">We</string>
+    <string name="widget_preview_wd_3">Th</string>
+    <string name="widget_preview_wd_4">Fr</string>
+    <string name="widget_preview_wd_5">Sa</string>
+    <string name="widget_preview_wd_6">Su</string>
 </resources>

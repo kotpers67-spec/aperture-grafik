@@ -24,6 +24,7 @@ data class WidgetCalendarDay(
 
 @Keep
 data class WidgetSnapshot(
+    val hasSyncedData: Boolean,
     val enabled: Boolean,
     val privacyMode: String,
     val hideMoney: Boolean,
@@ -144,6 +145,7 @@ object WidgetStateStore {
         val paceText = (args["paceText"] as? String) ?: existing.paceText
 
         val editor = prefs.edit()
+            .putBoolean("hasSyncedData", true)
             .putBoolean("enabled", enabled)
             .putString("privacyMode", privacyMode)
             .putBoolean("hideMoney", hideMoney)
@@ -204,6 +206,7 @@ object WidgetStateStore {
         val days = parseCalendarDays(daysJson, todayIso)
 
         return WidgetSnapshot(
+            hasSyncedData = prefs.getBoolean("hasSyncedData", false),
             enabled = prefs.getBoolean("enabled", true),
             privacyMode = prefs.getString("privacyMode", "full") ?: "full",
             hideMoney = prefs.getBoolean("hideMoney", false),

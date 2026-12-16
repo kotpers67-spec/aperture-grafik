@@ -28,7 +28,7 @@
             android:includeFontPadding="false"
             android:letterSpacing="0.06"
             android:maxLines="1"
-            android:text="APERTURE"
+            android:text="@string/widget_preview_brand"
             android:textColor="#FFD92B2B"
             android:textSize="10sp"
             android:textStyle="bold" />
@@ -42,9 +42,9 @@
             android:fontFeatureSettings="tnum"
             android:includeFontPadding="false"
             android:maxLines="1"
-            android:text="0 ₽"
+            android:text="@string/widget_preview_month_amount"
             android:textColor="#FFF5F4F0"
-            android:textSize="19sp"
+            android:textSize="18sp"
             android:textStyle="bold" />
 
         <TextView
@@ -56,6 +56,7 @@
             android:fontFeatureSettings="tnum"
             android:includeFontPadding="false"
             android:maxLines="1"
+            android:text="@string/widget_preview_hours"
             android:textColor="#FFE2E8F0"
             android:textSize="12sp"
             android:textStyle="bold" />
@@ -63,20 +64,22 @@
         <ImageView
             android:id="@+id/widget_goal_progress_bar"
             android:layout_width="match_parent"
-            android:layout_height="6dp"
+            android:layout_height="7dp"
             android:layout_marginTop="8dp"
             android:importantForAccessibility="no"
-            android:scaleType="fitXY" />
+            android:scaleType="fitXY"
+            android:src="@drawable/widget_preview_progress" />
 
         <TextView
             android:id="@+id/widget_goal_pace"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
+            android:layout_marginTop="6dp"
             android:ellipsize="end"
             android:fontFeatureSettings="tnum"
             android:includeFontPadding="false"
             android:maxLines="2"
+            android:text="@string/widget_preview_goal_pace"
             android:textColor="#FF94A3B8"
             android:textSize="11sp" />
     </LinearLayout>

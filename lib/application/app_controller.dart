@@ -57,6 +57,7 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
       if (!mounted) return;
       _lastPersistedState = loaded;
       state = AsyncValue.data(loaded);
+      unawaited(HomeWidgetBridge.updateFromState(loaded));
     } catch (error, stackTrace) {
       if (!mounted) return;
       state = AsyncValue.error(error, stackTrace);

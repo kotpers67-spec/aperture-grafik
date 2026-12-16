@@ -505,6 +505,45 @@ object WidgetStyleCanvasRenderer {
         return bitmap
     }
 
+    fun boxRadiusFor(style: WidgetDesignStyle): Float = when (style) {
+        WidgetDesignStyle.SWISS -> 4f
+        WidgetDesignStyle.NEOBRUTALISM -> 4f
+        WidgetDesignStyle.CLAYMORPHISM -> 16f
+        WidgetDesignStyle.NEUMORPHISM -> 14f
+        WidgetDesignStyle.LIQUID_GLASS -> 12f
+        WidgetDesignStyle.SKEUOMORPHISM -> 10f
+    }
+
+    fun renderRoundedBox(
+        widthPx: Int,
+        heightPx: Int,
+        fillColor: Int,
+        borderColor: Int = Color.TRANSPARENT,
+        borderWidthPx: Float = 0f,
+        radiusPx: Float = 12f,
+    ): Bitmap {
+        val w = widthPx.coerceIn(16, 240)
+        val h = heightPx.coerceIn(16, 160)
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val inset = if (borderWidthPx > 0f && borderColor != Color.TRANSPARENT) borderWidthPx / 2f else 0f
+        val rect = RectF(inset, inset, w - inset, h - inset)
+        val r = radiusPx.coerceIn(0f, min(w, h) / 2f)
+
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.style = Paint.Style.FILL
+        paint.color = fillColor
+        canvas.drawRoundRect(rect, r, r, paint)
+
+        if (borderWidthPx > 0f && borderColor != Color.TRANSPARENT) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = borderWidthPx
+            paint.color = borderColor
+            canvas.drawRoundRect(rect, r, r, paint)
+        }
+        return bitmap
+    }
+
     fun renderPillDot(
         widthPx: Int,
         heightPx: Int,

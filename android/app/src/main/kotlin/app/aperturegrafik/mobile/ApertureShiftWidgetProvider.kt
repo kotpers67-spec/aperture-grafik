@@ -67,7 +67,30 @@ class ApertureShiftWidgetProvider : AppWidgetProvider() {
                     if (snap.isRussian) "Виджет отключён" else "Widget disabled",
                 )
                 views.setTextColor(R.id.widget_shift_time, palette.mutedText)
-                views.setViewVisibility(R.id.widget_workplace_badge, View.GONE)
+                views.setViewVisibility(R.id.widget_workplace_badge_wrap, View.GONE)
+            } else if (!snap.hasSyncedData) {
+                views.setTextViewText(
+                    R.id.widget_shift_status,
+                    if (snap.isRussian) "СИНХРОНИЗАЦИЯ" else "READY TO SYNC",
+                )
+                views.setTextViewText(
+                    R.id.widget_shift_time,
+                    if (snap.isRussian) "Откройте приложение" else "Open app to sync",
+                )
+                views.setViewVisibility(R.id.widget_workplace_badge_wrap, View.VISIBLE)
+                views.setTextViewText(R.id.widget_workplace_badge, "Aperture")
+                views.setTextColor(R.id.widget_workplace_badge, palette.badgeText)
+                views.setImageViewBitmap(
+                    R.id.widget_workplace_badge_bg,
+                    WidgetStyleCanvasRenderer.renderRoundedBox(
+                        widthPx = 96,
+                        heightPx = 32,
+                        fillColor = palette.badgeBg,
+                        borderColor = palette.accent,
+                        borderWidthPx = 1.5f,
+                        radiusPx = WidgetStyleCanvasRenderer.boxRadiusFor(snap.style),
+                    ),
+                )
             } else {
                 val statusText = snap.resolvedShiftStatus().uppercase()
                 val timeText = snap.shiftTime.ifBlank {
@@ -79,12 +102,22 @@ class ApertureShiftWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.widget_shift_time, timeText)
 
                 if (snap.workplaceName.isNotBlank()) {
-                    views.setViewVisibility(R.id.widget_workplace_badge, View.VISIBLE)
+                    views.setViewVisibility(R.id.widget_workplace_badge_wrap, View.VISIBLE)
                     views.setTextViewText(R.id.widget_workplace_badge, snap.workplaceName)
                     views.setTextColor(R.id.widget_workplace_badge, palette.badgeText)
-                    views.setInt(R.id.widget_workplace_badge, "setBackgroundColor", palette.badgeBg)
+                    views.setImageViewBitmap(
+                        R.id.widget_workplace_badge_bg,
+                        WidgetStyleCanvasRenderer.renderRoundedBox(
+                            widthPx = 112,
+                            heightPx = 32,
+                            fillColor = palette.badgeBg,
+                            borderColor = palette.accent,
+                            borderWidthPx = 1.5f,
+                            radiusPx = WidgetStyleCanvasRenderer.boxRadiusFor(snap.style),
+                        ),
+                    )
                 } else {
-                    views.setViewVisibility(R.id.widget_workplace_badge, View.GONE)
+                    views.setViewVisibility(R.id.widget_workplace_badge_wrap, View.GONE)
                 }
             }
 

@@ -1,6 +1,6 @@
 {
-  "version": "v0.6.1",
-  "versionCode": 26,
-  "changelog": "• Декомпозиция app_shell.dart на независимые модули экранов, редакторов и диалогов\n• Исправлено переполнение панели массового выбора в календаре, Material для SwitchListTile и автоактивация своей формулы\n• Добавлены UI widget-тесты для визуальных селекторов, конструктора формул, симулятора What-If и навигации",
-  "apkDownloadUrl": "https://github.com/kotpers67-spec/aperture-grafik/releases/download/v0.6.1/aperture-grafik.apk"
+  "version": "v0.6.2",
+  "versionCode": 27,
+  "changelog": "• Переработаны превью и живая отрисовка всех 4 Android-виджетов (скруглённые бэйджи/ячейки дней на Canvas, локализованные сэмплы, фикс отступов 4×3 и пустых полей 4×2)\n• Добавлена синхронизация виджетов сразу при старте приложения\n• Проведён аудит всех экранов на узком 360dp экране при масштабе шрифта 1.3x (исправлены карточка таймера, Material для SwitchListTile, выбор цели и заголовок активной смены)",
+  "apkDownloadUrl": "https://github.com/kotpers67-spec/aperture-grafik/releases/download/v0.6.2/aperture-grafik.apk"
 }

@@ -19,4 +19,24 @@
     <string name="widget_calendar_description">Лента на 7 дней, ближайшая смена и прогресс к цели</string>
     <string name="widget_stats_label">Статистика (2×2)</string>
     <string name="widget_stats_description">Заработок за месяц, отработанные часы и темп к цели</string>
+
+    <!-- Widget Picker Preview Samples -->
+    <string name="widget_preview_brand">APERTURE GRAFIK</string>
+    <string name="widget_preview_status_today">СЕГОДНЯ · СМЕНА</string>
+    <string name="widget_preview_workplace">Основная</string>
+    <string name="widget_preview_shift_time">09:00–21:00</string>
+    <string name="widget_preview_shift_line">Сегодня • 09:00–21:00</string>
+    <string name="widget_preview_money_line">Месяц: 58 400 ₽</string>
+    <string name="widget_preview_payout_line">Аванс: 24 000 ₽ (25.12)</string>
+    <string name="widget_preview_month_amount">58 400 ₽</string>
+    <string name="widget_preview_hours">132 ч • 11 см.</string>
+    <string name="widget_preview_goal_text">Цель: 58 400 / 85 000 ₽ (68%)</string>
+    <string name="widget_preview_goal_pace">Осталось 26 600 ₽ • 3 800/см.</string>
+    <string name="widget_preview_wd_0">Пн</string>
+    <string name="widget_preview_wd_1">Вт</string>
+    <string name="widget_preview_wd_2">Ср</string>
+    <string name="widget_preview_wd_3">Чт</string>
+    <string name="widget_preview_wd_4">Пт</string>
+    <string name="widget_preview_wd_5">Сб</string>
+    <string name="widget_preview_wd_6">Вс</string>
 </resources>
