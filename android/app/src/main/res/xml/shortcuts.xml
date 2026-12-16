@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_add_shift"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_shift"
+        android:shortcutShortLabel="@string/shortcut_shift_short"
+        android:shortcutLongLabel="@string/shortcut_shift_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.aperturegrafik.mobile"
+            android:targetClass="app.aperturegrafik.mobile.MainActivity">
+            <extra
+                android:name="quick_action"
+                android:value="add_shift" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="quick_add_payout"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_payout"
+        android:shortcutShortLabel="@string/shortcut_payout_short"
+        android:shortcutLongLabel="@string/shortcut_payout_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.aperturegrafik.mobile"
+            android:targetClass="app.aperturegrafik.mobile.MainActivity">
+            <extra
+                android:name="quick_action"
+                android:value="add_payout" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="quick_add_expense"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_expense"
+        android:shortcutShortLabel="@string/shortcut_expense_short"
+        android:shortcutLongLabel="@string/shortcut_expense_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.aperturegrafik.mobile"
+            android:targetClass="app.aperturegrafik.mobile.MainActivity">
+            <extra
+                android:name="quick_action"
+                android:value="add_expense" />
+        </intent>
+    </shortcut>
+</shortcuts>

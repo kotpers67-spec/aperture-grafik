@@ -58,10 +58,11 @@ void main() {
       expect(restored.goals, isEmpty);
 
       final reencoded = restored.toJson();
-      expect(reencoded['schemaVersion'], 3);
+      expect(reencoded['schemaVersion'], 4);
       expect(reencoded['workplaces'], isA<List>());
       expect(reencoded['goals'], isA<List>());
       expect(reencoded['expenses'], isA<List>());
+      expect(reencoded['recurringExpenses'], isA<List>());
     });
 
     test('parseAppDesignStyle maps all legacy and unknown names safely', () {

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Aperture Grafik</string>
+
+    <!-- App Shortcuts -->
+    <string name="shortcut_shift_short">+ Shift</string>
+    <string name="shortcut_shift_long">Add shift</string>
+    <string name="shortcut_payout_short">+ Payout</string>
+    <string name="shortcut_payout_long">Record payout</string>
+    <string name="shortcut_expense_short">+ Expense</string>
+    <string name="shortcut_expense_long">Add expense</string>
+
+    <!-- Home Widgets -->
+    <string name="widget_shift_label">Next Shift (2×1)</string>
+    <string name="widget_shift_description">Compact today or next shift badge and time</string>
+    <string name="widget_payout_label">Shift &amp; Payout (4×2)</string>
+    <string name="widget_payout_description">Next shift, month earnings, and upcoming payout</string>
+    <string name="widget_calendar_label">Week &amp; Goal (4×3)</string>
+    <string name="widget_calendar_description">7-day shift strip, next shift, and monthly goal progress</string>
+    <string name="widget_stats_label">Month Stats (2×2)</string>
+    <string name="widget_stats_description">Month earnings, worked hours, and pace to goal</string>
+</resources>

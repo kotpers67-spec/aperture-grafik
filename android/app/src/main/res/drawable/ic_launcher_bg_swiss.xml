@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M0,0 H108 V108 H0 Z"
+        android:fillColor="#0F1012" />
+    <!-- Subtle Swiss grid hairlines -->
+    <path
+        android:pathData="M36,0 V108 M72,0 V108 M0,36 H108 M0,72 H108"
+        android:strokeWidth="0.6"
+        android:strokeColor="#1E2025" />
+</vector>

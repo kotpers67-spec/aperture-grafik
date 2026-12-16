@@ -19,6 +19,8 @@ class PayoutNotificationEvent {
     required this.payoutDate,
     required this.triggerTime,
     this.daysOverdue = 0,
+    this.workplaceId,
+    this.workplaceName,
   });
 
   final PayoutKind kind;
@@ -26,7 +28,16 @@ class PayoutNotificationEvent {
   final DateTime payoutDate;
   final DateTime triggerTime;
   final int daysOverdue;
+  final String? workplaceId;
+  final String? workplaceName;
 }
+
+typedef _NotificationScope = ({
+  String? workplaceId,
+  String? workplaceName,
+  Schedule schedule,
+  PaymentSettings payment,
+});
 
 class NotificationService {
   NotificationService._();
@@ -48,32 +59,55 @@ class NotificationService {
   Future<void> _scheduleTail = Future<void>.value();
   int _scheduleGeneration = 0;
 
+  static bool _scheduleChanged(Schedule a, Schedule b) =>
+      a.type != b.type ||
+      a.anchorDate != b.anchorDate ||
+      a.start.hour != b.start.hour ||
+      a.start.minute != b.start.minute ||
+      a.end.hour != b.end.hour ||
+      a.end.minute != b.end.minute ||
+      a.customWorkDays != b.customWorkDays ||
+      a.customRestDays != b.customRestDays ||
+      a.weekdays.length != b.weekdays.length ||
+      !a.weekdays.containsAll(b.weekdays);
+
+  static bool _paymentChanged(PaymentSettings a, PaymentSettings b) =>
+      a.advanceDay != b.advanceDay ||
+      a.salaryDay != b.salaryDay ||
+      a.payoutCycle != b.payoutCycle ||
+      a.shiftWeekendPayout != b.shiftWeekendPayout;
+
   static bool shouldRescheduleForStateChange(AppState previous, AppState next) {
     final a = previous.settings;
     final b = next.settings;
     if (a.language != b.language ||
         a.notificationsEnabled != b.notificationsEnabled ||
-        a.payoutNotificationsEnabled != b.payoutNotificationsEnabled) {
+        a.payoutNotificationsEnabled != b.payoutNotificationsEnabled ||
+        a.activeWorkplaceId != b.activeWorkplaceId ||
+        a.featureModules.multiWorkplaceEnabled !=
+            b.featureModules.multiWorkplaceEnabled) {
       return true;
     }
 
-    final oldSchedule = previous.schedule;
-    final newSchedule = next.schedule;
-    if (oldSchedule.type != newSchedule.type ||
-        oldSchedule.anchorDate != newSchedule.anchorDate ||
-        oldSchedule.start.hour != newSchedule.start.hour ||
-        oldSchedule.start.minute != newSchedule.start.minute ||
-        oldSchedule.end.hour != newSchedule.end.hour ||
-        oldSchedule.end.minute != newSchedule.end.minute ||
-        oldSchedule.weekdays.length != newSchedule.weekdays.length ||
-        !oldSchedule.weekdays.containsAll(newSchedule.weekdays)) {
+    if (_scheduleChanged(previous.schedule, next.schedule)) {
       return true;
     }
 
-    final oldPayment = previous.payment;
-    final newPayment = next.payment;
-    if (oldPayment.advanceDay != newPayment.advanceDay ||
-        oldPayment.salaryDay != newPayment.salaryDay) {
+    if (_paymentChanged(previous.payment, next.payment)) {
+      return true;
+    }
+
+    if (previous.workplaces.length != next.workplaces.length ||
+        previous.workplaces.any((oldWp) {
+          final newWp = next.workplaces
+              .where((w) => w.id == oldWp.id)
+              .firstOrNull;
+          return newWp == null ||
+              oldWp.archived != newWp.archived ||
+              oldWp.name != newWp.name ||
+              _scheduleChanged(oldWp.schedule, newWp.schedule) ||
+              _paymentChanged(oldWp.payment, newWp.payment);
+        })) {
       return true;
     }
 
@@ -85,7 +119,9 @@ class NotificationService {
           return newShift == null ||
               oldShift.date != newShift.date ||
               oldShift.actualStart != newShift.actualStart ||
-              oldShift.actualEnd != newShift.actualEnd;
+              oldShift.actualEnd != newShift.actualEnd ||
+              oldShift.kind != newShift.kind ||
+              oldShift.workplaceId != newShift.workplaceId;
         })) {
       return true;
     }
@@ -97,7 +133,9 @@ class NotificationService {
               .firstOrNull;
           return newPayout == null ||
               oldPayout.date != newPayout.date ||
-              oldPayout.kind != newPayout.kind;
+              oldPayout.kind != newPayout.kind ||
+              oldPayout.workplaceId != newPayout.workplaceId ||
+              oldPayout.periodMonthIso != newPayout.periodMonthIso;
         })) {
       return true;
     }
@@ -260,30 +298,169 @@ class NotificationService {
     }
   }
 
+  static List<_NotificationScope> _activeScopes(AppState state) {
+    if (state.settings.featureModules.multiWorkplaceEnabled) {
+      final nonArchived = state.workplaces.where((w) => !w.archived).toList();
+      if (nonArchived.isNotEmpty) {
+        return nonArchived
+            .map(
+              (w) => (
+                workplaceId: w.id,
+                workplaceName: w.name,
+                schedule: w.schedule,
+                payment: w.payment,
+              ),
+            )
+            .toList();
+      }
+      final wpId = state.settings.activeWorkplaceId;
+      final wpName = wpId == null
+          ? null
+          : state.workplaces.where((w) => w.id == wpId).firstOrNull?.name;
+      return [
+        (
+          workplaceId: wpId,
+          workplaceName: wpName,
+          schedule: _finance.scheduleForWorkplace(state, wpId),
+          payment: _finance.paymentForWorkplace(state, wpId),
+        ),
+      ];
+    }
+    return [
+      (
+        workplaceId: null,
+        workplaceName: null,
+        schedule: state.schedule,
+        payment: state.payment,
+      ),
+    ];
+  }
+
+  static DateTime? _parsePeriodMonthIso(String? iso) {
+    if (iso == null || iso.length < 7) return null;
+    final parts = iso.split('-');
+    if (parts.length < 2) return null;
+    final year = int.tryParse(parts[0]);
+    final month = int.tryParse(parts[1]);
+    if (year == null || month == null || month < 1 || month > 12) return null;
+    return DateTime(year, month, 1);
+  }
+
+  static DateTime _adjustWeekendPayout(DateTime date, bool shiftWeekend) {
+    if (!shiftWeekend) return date;
+    if (date.weekday == DateTime.saturday) {
+      return DateTime(date.year, date.month, date.day - 1);
+    }
+    if (date.weekday == DateTime.sunday) {
+      return DateTime(date.year, date.month, date.day - 2);
+    }
+    return date;
+  }
+
   static bool hasRecordedPayout(
     AppState state,
     PayoutKind kind,
     int year,
-    int month,
-  ) {
-    final advanceDay = state.payment.advanceDay;
-    final salaryDay = state.payment.salaryDay;
+    int month, {
+    String? workplaceId,
+  }) {
+    final payment = _finance.paymentForWorkplace(state, workplaceId);
+    final advanceDay = payment.advanceDay;
+    final salaryDay = payment.salaryDay;
     final isLateMonthAdvance = advanceDay > salaryDay;
     return state.payouts.any((p) {
+      if (workplaceId != null && p.workplaceId != workplaceId) return false;
       if (p.kind != kind) return false;
-      final accrual = kind == PayoutKind.advance
-          ? _finance.advanceAccrualMonth(
-              p.date,
-              advanceDay: advanceDay,
-              salaryDay: salaryDay,
-            )
-          : DateTime(
-              p.date.year,
-              p.date.month - (isLateMonthAdvance ? 1 : 0),
-              1,
-            );
+      final explicitMonth = _parsePeriodMonthIso(p.periodMonthIso);
+      final accrual = explicitMonth ??
+          (kind == PayoutKind.advance
+              ? _finance.advanceAccrualMonth(
+                  p.date,
+                  advanceDay: advanceDay,
+                  salaryDay: salaryDay,
+                )
+              : DateTime(
+                  p.date.year,
+                  p.date.month - (isLateMonthAdvance ? 1 : 0),
+                  1,
+                ));
       return accrual.year == year && accrual.month == month;
     });
+  }
+
+  static void _appendEventGroup({
+    required List<PayoutNotificationEvent> results,
+    required DateTime now,
+    required DateTime today,
+    required PayoutKind kind,
+    required DateTime payoutDate,
+    String? workplaceId,
+    String? workplaceName,
+  }) {
+    final eveTrigger = DateTime(
+      payoutDate.year,
+      payoutDate.month,
+      payoutDate.day - 1,
+      18,
+      0,
+    );
+    if (eveTrigger.isAfter(now)) {
+      results.add(
+        PayoutNotificationEvent(
+          kind: kind,
+          type: PayoutNotificationType.eve,
+          payoutDate: payoutDate,
+          triggerTime: eveTrigger,
+          workplaceId: workplaceId,
+          workplaceName: workplaceName,
+        ),
+      );
+    }
+
+    final dayOfTrigger = DateTime(
+      payoutDate.year,
+      payoutDate.month,
+      payoutDate.day,
+      10,
+      0,
+    );
+    if (dayOfTrigger.isAfter(now)) {
+      results.add(
+        PayoutNotificationEvent(
+          kind: kind,
+          type: PayoutNotificationType.dayOf,
+          payoutDate: payoutDate,
+          triggerTime: dayOfTrigger,
+          workplaceId: workplaceId,
+          workplaceName: workplaceName,
+        ),
+      );
+    }
+
+    for (var dayOffset = 1; dayOffset <= 4; dayOffset++) {
+      final followUpDate = payoutDate.add(Duration(days: dayOffset));
+      final followUpTrigger = DateTime(
+        followUpDate.year,
+        followUpDate.month,
+        followUpDate.day,
+        10,
+        0,
+      );
+      if (followUpTrigger.isAfter(now) &&
+          followUpTrigger.difference(today).inDays <= 180) {
+        results.add(
+          PayoutNotificationEvent(
+            kind: kind,
+            type: PayoutNotificationType.followUp,
+            payoutDate: payoutDate,
+            triggerTime: followUpTrigger,
+            daysOverdue: dayOffset,
+            workplaceId: workplaceId,
+            workplaceName: workplaceName,
+          ),
+        );
+      }
+    }
   }
 
   static List<PayoutNotificationEvent> computeUpcomingPayoutEvents(
@@ -293,94 +470,126 @@ class NotificationService {
   }) {
     final results = <PayoutNotificationEvent>[];
     final today = DateTime(now.year, now.month, now.day);
+    final scopes = _activeScopes(state);
 
-    // Look at past 1 month and next 5 months to catch unrecorded past payouts + future ones
-    for (var mOffset = -1; mOffset <= 5; mOffset++) {
-      var year = now.year;
-      var month = now.month + mOffset;
-      while (month < 1) {
-        year--;
-        month += 12;
-      }
-      while (month > 12) {
-        year++;
-        month -= 12;
-      }
+    for (final scope in scopes) {
+      final payment = scope.payment;
+      final wpId = scope.workplaceId;
+      final wpName = scope.workplaceName;
 
-      for (final kind in [PayoutKind.advance, PayoutKind.salary]) {
-        // If user already recorded this payout, skip completely!
-        if (hasRecordedPayout(state, kind, year, month)) {
-          continue;
-        }
+      switch (payment.payoutCycle) {
+        case PayoutCycle.daily:
+          break;
+        case PayoutCycle.twiceMonthly:
+        case PayoutCycle.monthly:
+          final kinds = payment.payoutCycle == PayoutCycle.twiceMonthly
+              ? const [PayoutKind.advance, PayoutKind.salary]
+              : const [PayoutKind.salary];
+          for (var mOffset = -1; mOffset <= 5; mOffset++) {
+            var year = now.year;
+            var month = now.month + mOffset;
+            while (month < 1) {
+              year--;
+              month += 12;
+            }
+            while (month > 12) {
+              year++;
+              month -= 12;
+            }
 
-        final targetDay = kind == PayoutKind.advance
-            ? state.payment.advanceDay
-            : state.payment.salaryDay;
-        final payoutDate = resolveMonthDay(year, month, targetDay);
-
-        // 1. Eve reminder (18:00 day before)
-        final eveTrigger = DateTime(
-          payoutDate.year,
-          payoutDate.month,
-          payoutDate.day - 1,
-          18,
-          0,
-        );
-        if (eveTrigger.isAfter(now)) {
-          results.add(
-            PayoutNotificationEvent(
-              kind: kind,
-              type: PayoutNotificationType.eve,
-              payoutDate: payoutDate,
-              triggerTime: eveTrigger,
-            ),
-          );
-        }
-
-        // 2. Day-of reminder (10:00 on payout day)
-        final dayOfTrigger = DateTime(
-          payoutDate.year,
-          payoutDate.month,
-          payoutDate.day,
-          10,
-          0,
-        );
-        if (dayOfTrigger.isAfter(now)) {
-          results.add(
-            PayoutNotificationEvent(
-              kind: kind,
-              type: PayoutNotificationType.dayOf,
-              payoutDate: payoutDate,
-              triggerTime: dayOfTrigger,
-            ),
-          );
-        }
-
-        // 3. Follow-up reminders for subsequent days at 10:00 (up to 4 days after)
-        for (var dayOffset = 1; dayOffset <= 4; dayOffset++) {
-          final followUpDate = payoutDate.add(Duration(days: dayOffset));
-          final followUpTrigger = DateTime(
-            followUpDate.year,
-            followUpDate.month,
-            followUpDate.day,
-            10,
-            0,
-          );
-
-          // Only schedule if it's in the future and not unreasonably far
-          if (followUpTrigger.isAfter(now) &&
-              followUpTrigger.difference(today).inDays <= 180) {
-            results.add(
-              PayoutNotificationEvent(
+            for (final kind in kinds) {
+              if (hasRecordedPayout(
+                state,
+                kind,
+                year,
+                month,
+                workplaceId: wpId,
+              )) {
+                continue;
+              }
+              final targetDay = kind == PayoutKind.advance
+                  ? payment.advanceDay
+                  : payment.salaryDay;
+              final logicalDate = resolveMonthDay(year, month, targetDay);
+              final payoutDate = _adjustWeekendPayout(
+                logicalDate,
+                payment.shiftWeekendPayout,
+              );
+              _appendEventGroup(
+                results: results,
+                now: now,
+                today: today,
                 kind: kind,
-                type: PayoutNotificationType.followUp,
                 payoutDate: payoutDate,
-                triggerTime: followUpTrigger,
-                daysOverdue: dayOffset,
-              ),
+                workplaceId: wpId,
+                workplaceName: wpName,
+              );
+            }
+          }
+        case PayoutCycle.weekly:
+          final targetWeekday =
+              (payment.salaryDay >= 1 && payment.salaryDay <= 7)
+              ? payment.salaryDay
+              : DateTime.friday;
+          final daysBack = (today.weekday - targetWeekday) % 7;
+          final base = today.subtract(Duration(days: daysBack));
+          for (var w = -1; w <= 8; w++) {
+            final logical = base.add(Duration(days: w * 7));
+            final payoutDate = _adjustWeekendPayout(
+              logical,
+              payment.shiftWeekendPayout,
+            );
+            final winStart = logical.subtract(const Duration(days: 3));
+            final winEnd = logical.add(const Duration(days: 3));
+            final closed = state.payouts.any((p) {
+              if (wpId != null && p.workplaceId != wpId) return false;
+              final pd = DateTime(p.date.year, p.date.month, p.date.day);
+              return !pd.isBefore(winStart) && !pd.isAfter(winEnd);
+            });
+            if (closed) continue;
+            _appendEventGroup(
+              results: results,
+              now: now,
+              today: today,
+              kind: PayoutKind.salary,
+              payoutDate: payoutDate,
+              workplaceId: wpId,
+              workplaceName: wpName,
             );
           }
-        }
+        case PayoutCycle.biweekly:
+          final anchor = DateTime(
+            scope.schedule.anchorDate.year,
+            scope.schedule.anchorDate.month,
+            scope.schedule.anchorDate.day,
+          );
+          final diff = today.difference(anchor).inDays;
+          final startStep = diff > 0 ? (diff ~/ 14) : 1;
+          for (var step = startStep; step <= startStep + 5; step++) {
+            if (step < 1) continue;
+            final logical = anchor.add(Duration(days: step * 14));
+            final payoutDate = _adjustWeekendPayout(
+              logical,
+              payment.shiftWeekendPayout,
+            );
+            final winStart = logical.subtract(const Duration(days: 6));
+            final winEnd = logical.add(const Duration(days: 6));
+            final closed = state.payouts.any((p) {
+              if (wpId != null && p.workplaceId != wpId) return false;
+              final pd = DateTime(p.date.year, p.date.month, p.date.day);
+              return !pd.isBefore(winStart) && !pd.isAfter(winEnd);
+            });
+            if (closed) continue;
+            _appendEventGroup(
+              results: results,
+              now: now,
+              today: today,
+              kind: PayoutKind.salary,
+              payoutDate: payoutDate,
+              workplaceId: wpId,
+              workplaceName: wpName,
+            );
+          }
       }
     }
 
@@ -395,26 +604,22 @@ class NotificationService {
   }
 
   static String _eventTitle(PayoutNotificationEvent event, bool isRussian) {
-    switch (event.type) {
-      case PayoutNotificationType.eve:
-        if (event.kind == PayoutKind.advance) {
-          return isRussian ? 'Завтра аванс! ⏳' : 'Advance tomorrow! ⏳';
-        } else {
-          return isRussian ? 'Завтра зарплата! ⏳' : 'Payday tomorrow! ⏳';
-        }
-      case PayoutNotificationType.dayOf:
-        if (event.kind == PayoutKind.advance) {
-          return isRussian ? 'День аванса! 💸' : 'Advance payout day! 💸';
-        } else {
-          return isRussian ? 'День зарплаты! 💰' : 'Salary payout day! 💰';
-        }
-      case PayoutNotificationType.followUp:
-        if (event.kind == PayoutKind.advance) {
-          return isRussian ? 'Напоминание об авансе ☕' : 'Advance reminder ☕';
-        } else {
-          return isRussian ? 'Напоминание о зарплате 💳' : 'Salary reminder 💳';
-        }
+    final base = switch (event.type) {
+      PayoutNotificationType.eve => event.kind == PayoutKind.advance
+          ? (isRussian ? 'Завтра аванс' : 'Advance tomorrow')
+          : (isRussian ? 'Завтра зарплата' : 'Payday tomorrow'),
+      PayoutNotificationType.dayOf => event.kind == PayoutKind.advance
+          ? (isRussian ? 'День аванса' : 'Advance payout day')
+          : (isRussian ? 'День зарплаты' : 'Salary payout day'),
+      PayoutNotificationType.followUp => event.kind == PayoutKind.advance
+          ? (isRussian ? 'Напоминание об авансе' : 'Advance reminder')
+          : (isRussian ? 'Напоминание о зарплате' : 'Salary reminder'),
+    };
+    final wp = event.workplaceName?.trim();
+    if (wp != null && wp.isNotEmpty) {
+      return '$base · $wp';
     }
+    return base;
   }
 
   static String _eventBody(
@@ -427,50 +632,48 @@ class NotificationService {
         case PayoutNotificationType.eve:
           if (event.kind == PayoutKind.advance) {
             const options = [
-              'Завтра день аванса! Скоро пополнение карты, готовься отмечать ☕💸',
-              'Завтра аванс! Финансы уже на подходе, проверь свои смены в приложении ✨',
-              'Завтра шекели на базе! Приготовься встречать аванс и вкусный кофе ☕',
+              'Завтра плановый день аванса. Проверьте свои смены и начисления в приложении.',
+              'Завтра выплата аванса. Расчётная сумма уже доступна в графике.',
+              'Напоминание: завтра день аванса. Сверьте смены перед выплатой.',
             ];
             return options[seed % options.length];
           } else {
             const options = [
-              'Завтра день зарплаты! Проверь свои смены и готовься к выплате 💳✨',
-              'Завтра зарплата! Расчётный период закрывается, скоро шекели на карте ☕💰',
-              'Завтра день получки! Загляни в статистику и готовься принимать кэш ✨',
+              'Завтра день зарплаты. Проверьте смены и расчёт периода в приложении.',
+              'Завтра плановая выплата зарплаты. Загляните в итоговую сводку периода.',
+              'Расчётный период подходит к концу: завтра день зарплаты.',
             ];
             return options[seed % options.length];
           }
         case PayoutNotificationType.dayOf:
           if (event.kind == PayoutKind.advance) {
             const options = [
-              'Проверь деньги на карте и отметь получение аванса в приложении ☕',
-              'Аванс на базе! Карта пополнена? Не забудь зафиксировать аванс в графике ☕✨',
-              'Ура, день аванса! Проверь банковский счёт и внеси выплату в приложение 💳',
-              'Аванс подъехал! Время проверить баланс и зафиксировать кэш в приложении! ☕💸',
+              'Проверьте поступление средств и отметьте получение аванса в приложении.',
+              'Сегодня день аванса. Не забудьте зафиксировать выплату в графике.',
+              'День аванса: проверьте счёт и внесите сумму выплаты для точного баланса.',
             ];
             return options[seed % options.length];
           } else {
             const options = [
-              'Проверь баланс на карте и отметь выплату в приложении 💳✨',
-              'Зарплата прилетела! Бариста заслужил свой кэш — проверь счёт и отметь в приложении ☕💸',
-              'Финал месяца закрыт! Проверь поступление зарплаты и зафиксируй её в графике 🪙',
-              'Деньги на карте! Загляни в баланс и не забудь внести зарплату в приложение! 💳🔥',
+              'Проверьте поступление средств и отметьте выплату зарплаты в приложении.',
+              'Сегодня день зарплаты. Зафиксируйте полученную сумму для точной статистики.',
+              'Период закрывается: проверьте зачисление и внесите зарплату в график.',
             ];
             return options[seed % options.length];
           }
         case PayoutNotificationType.followUp:
           if (event.kind == PayoutKind.advance) {
             const options = [
-              'Аванс ещё не отмечен в приложении! Проверь карту и внеси выплату ☕💳',
-              'Не забудь зафиксировать получение аванса в Aperture Grafik ✨💸',
-              'Напоминание: внеси полученный аванс в график для точной статистики! 📊☕',
+              'Аванс ещё не отмечен в приложении. Внесите выплату для актуального баланса.',
+              'Напоминание: зафиксируйте полученный аванс в Aperture Grafik.',
+              'Внесите сумму аванса в график, чтобы расчёт периода оставался точным.',
             ];
             return options[seed % options.length];
           } else {
             const options = [
-              'Зарплата ещё не внесена в приложение! Проверь карту и отметь выплату 💳✨',
-              'Не забудь зафиксировать зарплату в Aperture Grafik для верного баланса ☕💰',
-              'Напоминание: отметь выплату зарплаты в приложении, чтобы закрыть период! 📊🪙',
+              'Зарплата ещё не отмечена в приложении. Внесите выплату, чтобы закрыть период.',
+              'Напоминание: отметьте выплату зарплаты в Aperture Grafik для точного учёта.',
+              'Фиксируйте полученную зарплату в приложении для корректной аналитики.',
             ];
             return options[seed % options.length];
           }
@@ -479,21 +682,21 @@ class NotificationService {
       switch (event.type) {
         case PayoutNotificationType.eve:
           if (event.kind == PayoutKind.advance) {
-            return 'Advance payout tomorrow! Get ready for the balance boost ☕💸';
+            return 'Advance payout is scheduled for tomorrow. Review your shifts in the app.';
           } else {
-            return 'Salary payout tomorrow! End of the pay period, get ready 💳✨';
+            return 'Salary payout is scheduled for tomorrow. Check your period summary in the app.';
           }
         case PayoutNotificationType.dayOf:
           if (event.kind == PayoutKind.advance) {
-            return 'Check your bank card and log the advance in the app ☕';
+            return 'Check your account and record the advance payout in the app.';
           } else {
-            return 'Check your bank balance and mark the salary in the app 💳✨';
+            return 'Check your account and record the salary payout in the app.';
           }
         case PayoutNotificationType.followUp:
           if (event.kind == PayoutKind.advance) {
-            return 'Advance not recorded yet! Check your card and log it in the app ☕';
+            return 'Advance payout is not recorded yet. Log it in the app to keep your balance accurate.';
           } else {
-            return 'Salary not recorded yet! Check your card and log it in the app 💳';
+            return 'Salary payout is not recorded yet. Log it in the app to close the period.';
           }
       }
     }
@@ -521,33 +724,62 @@ class NotificationService {
 
   DateTime? _nextIncompleteShiftEnd(AppState state, DateTime now) {
     final today = DateTime(now.year, now.month, now.day);
-    for (final day in <DateTime>[
-      today,
-      today.subtract(const Duration(days: 1)),
-    ]) {
-      if (_schedule.isWorkDay(state.schedule, day) &&
-          !_hasCompletedShift(state, day)) {
-        final end = _schedule.endAt(state.schedule, day);
-        if (!end.isAfter(now)) return end;
-      }
-    }
+    final scopes = _activeScopes(state);
+    DateTime? earliestPast;
+    DateTime? earliestFuture;
 
-    for (var offset = 0; offset < 370; offset++) {
-      final day = today.add(Duration(days: offset));
-      if (_schedule.isWorkDay(state.schedule, day) &&
-          !_hasCompletedShift(state, day)) {
-        return _schedule.endAt(state.schedule, day);
+    for (final scope in scopes) {
+      for (final day in <DateTime>[
+        today,
+        today.subtract(const Duration(days: 1)),
+      ]) {
+        if (_schedule.isWorkDay(scope.schedule, day) &&
+            !_hasCompletedShift(
+              state,
+              day,
+              workplaceId: scope.workplaceId,
+            )) {
+          final end = _schedule.endAt(scope.schedule, day);
+          if (!end.isAfter(now)) {
+            if (earliestPast == null || end.isBefore(earliestPast)) {
+              earliestPast = end;
+            }
+          }
+        }
+      }
+
+      for (var offset = 0; offset < 370; offset++) {
+        final day = today.add(Duration(days: offset));
+        if (_schedule.isWorkDay(scope.schedule, day) &&
+            !_hasCompletedShift(
+              state,
+              day,
+              workplaceId: scope.workplaceId,
+            )) {
+          final end = _schedule.endAt(scope.schedule, day);
+          if (earliestFuture == null || end.isBefore(earliestFuture)) {
+            earliestFuture = end;
+          }
+          break;
+        }
       }
     }
-    return null;
+    return earliestPast ?? earliestFuture;
   }
 
-  bool _hasCompletedShift(AppState state, DateTime day) => state.shifts.any(
-    (shift) =>
-        shift.date.year == day.year &&
-        shift.date.month == day.month &&
-        shift.date.day == day.day,
-  );
+  bool _hasCompletedShift(
+    AppState state,
+    DateTime day, {
+    String? workplaceId,
+  }) =>
+      state.shifts.any(
+        (shift) =>
+            shift.kind.isWorking &&
+            (workplaceId == null || shift.workplaceId == workplaceId) &&
+            shift.date.year == day.year &&
+            shift.date.month == day.month &&
+            shift.date.day == day.day,
+      );
 
   static DateTime nextHalfHourAfter(DateTime value) {
     final minute = value.minute < 30 ? 30 : 60;

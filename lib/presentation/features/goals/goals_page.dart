@@ -3,22 +3,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../../application/app_controller.dart';
+import '../../../core/formatting/currency_formatter.dart';
 import '../../../core/motion/tactile_physics.dart';
 import '../../../core/theme/style_spec.dart';
 import '../../../domain/finance_service.dart';
 import '../../../domain/models.dart';
+import '../../../shared/widgets/craft_selectors.dart';
 import '../../../shared/widgets/craft_surface.dart';
 
-String _formatRubMinor(int minor, {Currency currency = Currency.rub}) {
-  final rubles = minor / 100.0;
-  final hasKopecks = minor % 100 != 0;
-  final fmt = NumberFormat.currency(
-    locale: 'ru_RU',
-    symbol: currency.symbol,
-    decimalDigits: hasKopecks ? 2 : 0,
-  );
-  return fmt.format(rubles);
-}
+const _allWorkplacesSentinel = '__all_workplaces__';
 
 class GoalSummaryCard extends StatelessWidget {
   const GoalSummaryCard({
@@ -29,6 +22,7 @@ class GoalSummaryCard extends StatelessWidget {
     required this.isRussian,
     required this.onTap,
     this.currency = Currency.rub,
+    this.deductionNote,
   });
 
   final FinancialGoal goal;
@@ -37,6 +31,7 @@ class GoalSummaryCard extends StatelessWidget {
   final bool isRussian;
   final VoidCallback onTap;
   final Currency currency;
+  final String? deductionNote;
 
   @override
   Widget build(BuildContext context) {
@@ -45,6 +40,7 @@ class GoalSummaryCard extends StatelessWidget {
     final theme = Theme.of(context);
     final pct = (progress.percent * 100).clamp(0, 100).round();
     final dateFmt = DateFormat('dd.MM.yyyy');
+    final mask = '•••• ${currency.symbol}';
 
     final barColor = progress.isCompleted ? scheme.tertiary : scheme.primary;
     final barBg = scheme.onSurface.withValues(alpha: 0.08);
@@ -70,7 +66,7 @@ class GoalSummaryCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   goal.title,
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleMedium?.copyWith(
                     fontWeight: style.headingWeight,
@@ -87,35 +83,41 @@ class GoalSummaryCard extends StatelessWidget {
             ],
           ),
           SizedBox(height: style.elementGap),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 6,
+            runSpacing: 2,
             children: [
-              Flexible(
-                child: CraftMoneyText(
-                  _formatRubMinor(progress.savedMinor),
-                  hidden: hidden,
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: style.headingWeight,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
+              CraftMoneyText(
+                formatMoneyMinor(
+                  progress.savedMinor,
+                  currency: currency,
+                  isRussian: isRussian,
+                ),
+                hidden: hidden,
+                mask: mask,
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: style.headingWeight,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
-              const SizedBox(width: 6),
               Text(
-                '/ ',
+                '/',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
               ),
-              Flexible(
-                child: CraftMoneyText(
-                  _formatRubMinor(goal.targetMinor),
-                  hidden: hidden,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
+              CraftMoneyText(
+                formatMoneyMinor(
+                  goal.targetMinor,
+                  currency: currency,
+                  isRussian: isRussian,
+                ),
+                hidden: hidden,
+                mask: mask,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
             ],
@@ -147,24 +149,28 @@ class GoalSummaryCard extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
                 child: progress.isCompleted
                     ? Text(
                         isRussian ? 'Цель достигнута' : 'Goal reached',
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: scheme.tertiary,
                           fontWeight: FontWeight.w600,
                         ),
                       )
-                    : Row(
+                    : Wrap(
+                        spacing: 4,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Text(
                             isRussian
-                                ? 'Смен: ${progress.remainingShifts} • по '
-                                : 'Shifts: ${progress.remainingShifts} • ',
+                                ? 'Смен: ${progress.remainingShifts} · по'
+                                : 'Shifts: ${progress.remainingShifts} ·',
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: scheme.onSurfaceVariant,
                               fontFeatures: const [
@@ -172,17 +178,20 @@ class GoalSummaryCard extends StatelessWidget {
                               ],
                             ),
                           ),
-                          Flexible(
-                            child: CraftMoneyText(
-                              _formatRubMinor(progress.neededPerShiftMinor),
-                              hidden: hidden,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: scheme.onSurface,
-                                fontWeight: FontWeight.w700,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
+                          CraftMoneyText(
+                            formatMoneyMinor(
+                              progress.neededPerShiftMinor,
+                              currency: currency,
+                              isRussian: isRussian,
+                            ),
+                            hidden: hidden,
+                            mask: mask,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurface,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
                             ),
                           ),
                         ],
@@ -209,6 +218,30 @@ class GoalSummaryCard extends StatelessWidget {
               ),
             ],
           ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Icon(
+                Icons.info_outline_rounded,
+                size: 13,
+                color: scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  deductionNote ??
+                      (isRussian
+                          ? 'Расчёт чистыми: с учётом налогов и расходов'
+                          : 'Net progress: taxes & expenses deducted'),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -217,6 +250,36 @@ class GoalSummaryCard extends StatelessWidget {
 
 class GoalsPage extends ConsumerWidget {
   const GoalsPage({super.key});
+
+  String _deductionNoteFor(AppState state, FinancialGoal goal, bool isRu) {
+    const finance = FinanceService();
+    final hasExpenses = state.settings.featureModules.expensesEnabled;
+    final hasTax = goal.workplaceId != null
+        ? finance.paymentForWorkplace(state, goal.workplaceId).effectiveTaxPercent >
+              0
+        : state.payment.effectiveTaxPercent > 0 ||
+              state.workplaces.any(
+                (w) => !w.archived && w.payment.effectiveTaxPercent > 0,
+              );
+    if (hasTax && hasExpenses) {
+      return isRu
+          ? 'Чистый остаток: учтены налоги и рабочие расходы'
+          : 'Net savings: taxes & work expenses deducted';
+    }
+    if (hasTax) {
+      return isRu
+          ? 'Чистый остаток: после вычета налогов'
+          : 'Net savings: after tax deduction';
+    }
+    if (hasExpenses) {
+      return isRu
+          ? 'Чистый остаток: после вычета рабочих расходов'
+          : 'Net savings: after work expenses';
+    }
+    return isRu
+        ? 'Расчёт от чистого заработка за период'
+        : 'Calculated from net earnings in period';
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -237,6 +300,7 @@ class GoalsPage extends ConsumerWidget {
         data: (state) {
           final isRu = state.settings.language == AppLanguage.russian;
           final hidden = state.settings.privacyHidden;
+          final currency = state.settings.currency;
           final goals = state.goals;
           const finance = FinanceService();
           final now = DateTime.now();
@@ -278,8 +342,8 @@ class GoalsPage extends ConsumerWidget {
                               const SizedBox(height: 6),
                               Text(
                                 isRu
-                                    ? 'Поставьте финансовую цель и отслеживайте, сколько нужно зарабатывать за смену.'
-                                    : 'Set a savings target and track how much you need per shift.',
+                                    ? 'Поставьте финансовую цель и отслеживайте, сколько нужно зарабатывать за смену с учётом налогов и расходов.'
+                                    : 'Set a savings target and track how much you need per shift after taxes and expenses.',
                                 style: Theme.of(context).textTheme.bodyMedium
                                     ?.copyWith(
                                       color: Theme.of(
@@ -338,6 +402,8 @@ class GoalsPage extends ConsumerWidget {
                             progress: progress,
                             hidden: hidden,
                             isRussian: isRu,
+                            currency: currency,
+                            deductionNote: _deductionNoteFor(state, goal, isRu),
                             onTap: () => _openGoalEditor(
                               context,
                               ref,
@@ -362,20 +428,27 @@ class GoalsPage extends ConsumerWidget {
     FinancialGoal? existing,
   }) async {
     final isRu = state.settings.language == AppLanguage.russian;
+    final currency = state.settings.currency;
     final titleCtrl = TextEditingController(text: existing?.title ?? '');
     final amountCtrl = TextEditingController(
       text: existing != null
-          ? (existing.targetMinor / 100).round().toString()
+          ? (existing.targetMinor % 100 == 0
+                ? (existing.targetMinor ~/ 100).toString()
+                : (existing.targetMinor / 100.0).toStringAsFixed(2))
           : '',
     );
     DateTime deadline =
         existing?.deadline ?? DateTime.now().add(const Duration(days: 30));
     String? workplaceId = existing?.workplaceId;
     final workplaces = state.workplaces.where((w) => !w.archived).toList();
+    if (workplaceId != null && !workplaces.any((w) => w.id == workplaceId)) {
+      workplaceId = null;
+    }
 
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (sheetCtx) {
         final style = StyleSpec.of(sheetCtx);
@@ -383,7 +456,13 @@ class GoalsPage extends ConsumerWidget {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
             final bottomInset = MediaQuery.viewInsetsOf(ctx).bottom;
+            final selectedWp = workplaceId == null
+                ? null
+                : workplaces.where((w) => w.id == workplaceId).firstOrNull;
             return Container(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(ctx).height * 0.9,
+              ),
               decoration: BoxDecoration(
                 color: style.surfaceOverlay,
                 borderRadius: BorderRadius.vertical(
@@ -471,13 +550,17 @@ class GoalsPage extends ConsumerWidget {
                     SizedBox(height: style.elementGap),
                     TextField(
                       controller: amountCtrl,
-                      keyboardType: TextInputType.number,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
                       style: const TextStyle(
                         fontFeatures: [FontFeature.tabularFigures()],
                       ),
                       decoration: InputDecoration(
-                        labelText: isRu ? 'Сумма (₽)' : 'Target amount (₽)',
-                        prefixIcon: const Icon(Icons.currency_ruble_rounded),
+                        labelText: isRu
+                            ? 'Сумма (${currency.symbol})'
+                            : 'Target amount (${currency.symbol})',
+                        prefixIcon: const Icon(Icons.savings_outlined),
                       ),
                     ),
                     SizedBox(height: style.elementGap),
@@ -525,30 +608,94 @@ class GoalsPage extends ConsumerWidget {
                     ),
                     if (workplaces.isNotEmpty) ...[
                       SizedBox(height: style.elementGap),
-                      DropdownButtonFormField<String?>(
-                        initialValue:
-                            workplaces.any((w) => w.id == workplaceId)
-                                ? workplaceId
-                                : null,
-                        decoration: InputDecoration(
-                          labelText: isRu ? 'Место работы' : 'Workplace',
-                          prefixIcon: const Icon(Icons.storefront_rounded),
+                      CraftCard(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
                         ),
-                        items: [
-                          DropdownMenuItem<String?>(
-                            value: null,
-                            child: Text(isRu ? 'Все места' : 'All workplaces'),
-                          ),
-                          for (final wp in workplaces)
-                            DropdownMenuItem<String?>(
-                              value: wp.id,
-                              child: Text(wp.name),
+                        onTap: () async {
+                          final picked = await showCraftSelectorSheet<String>(
+                            context: ctx,
+                            title: isRu ? 'Место работы' : 'Workplace',
+                            items: [
+                              CraftOptionItem<String>(
+                                value: _allWorkplacesSentinel,
+                                title: isRu ? 'Все места' : 'All workplaces',
+                                subtitle: isRu
+                                    ? 'Учитывать заработок по всем точкам'
+                                    : 'Include earnings across all workplaces',
+                                icon: Icons.all_inclusive_rounded,
+                              ),
+                              for (final wp in workplaces)
+                                CraftOptionItem<String>(
+                                  value: wp.id,
+                                  title: wp.name,
+                                  accentColor: Color(wp.colorValue),
+                                ),
+                            ],
+                            selectedValue:
+                                workplaceId ?? _allWorkplacesSentinel,
+                            searchable: workplaces.length > 5,
+                            isRussian: isRu,
+                          );
+                          if (picked != null) {
+                            setModalState(
+                              () => workplaceId =
+                                  picked == _allWorkplacesSentinel
+                                  ? null
+                                  : picked,
+                            );
+                          }
+                        },
+                        child: Row(
+                          children: [
+                            if (selectedWp != null)
+                              Container(
+                                width: 12,
+                                height: 12,
+                                decoration: BoxDecoration(
+                                  color: Color(selectedWp.colorValue),
+                                  shape: BoxShape.circle,
+                                ),
+                              )
+                            else
+                              const Icon(Icons.storefront_rounded, size: 20),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                isRu ? 'Место работы' : 'Workplace',
+                                style: Theme.of(ctx).textTheme.bodyMedium,
+                              ),
                             ),
-                        ],
-                        onChanged: (val) =>
-                            setModalState(() => workplaceId = val),
+                            Flexible(
+                              child: Text(
+                                selectedWp?.name ??
+                                    (isRu ? 'Все места' : 'All workplaces'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(ctx).textTheme.titleSmall
+                                    ?.copyWith(fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Icon(
+                              Icons.unfold_more_rounded,
+                              size: 18,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ],
+                        ),
                       ),
                     ],
+                    SizedBox(height: style.elementGap),
+                    Text(
+                      isRu
+                          ? 'В прогресс цели засчитывается чистый заработок за вычетом налогов и рабочих расходов.'
+                          : 'Goal progress tracks net earnings after taxes and work expenses.',
+                      style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
                     SizedBox(height: style.sectionGap),
                     CraftButton(
                       label: isRu ? 'Сохранить' : 'Save',
@@ -556,12 +703,18 @@ class GoalsPage extends ConsumerWidget {
                       expand: true,
                       onPressed: () async {
                         final title = titleCtrl.text.trim();
-                        final rubles =
-                            int.tryParse(
-                              amountCtrl.text.replaceAll(RegExp(r'\s+'), ''),
+                        final parsedMajor =
+                            double.tryParse(
+                              amountCtrl.text
+                                  .replaceAll(RegExp(r'\s+'), '')
+                                  .replaceAll(',', '.'),
                             ) ??
                             0;
-                        if (title.isEmpty || rubles <= 0) {
+                        final targetMinor =
+                            parsedMajor.isFinite && parsedMajor > 0
+                            ? (parsedMajor * 100).round()
+                            : 0;
+                        if (title.isEmpty || targetMinor <= 0) {
                           ScaffoldMessenger.of(ctx).showSnackBar(
                             SnackBar(
                               content: Text(
@@ -578,7 +731,7 @@ class GoalsPage extends ConsumerWidget {
                             .saveGoal(
                               id: existing?.id,
                               title: title,
-                              targetMinor: rubles * 100,
+                              targetMinor: targetMinor,
                               deadline: deadline,
                               workplaceId: workplaceId,
                             );

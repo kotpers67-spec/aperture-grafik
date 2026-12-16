@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Translucent frosted outer geometric ring -->
+    <path
+        android:pathData="M54,23 A31,31 0 1,1 53.99,23 Z M54,32 A22,22 0 1,0 54.01,32 Z"
+        android:fillColor="#2EFFFFFF"
+        android:fillType="evenOdd" />
+    <path
+        android:pathData="M54,23 A31,31 0 1,1 53.99,23 Z"
+        android:strokeWidth="1.8"
+        android:strokeColor="#88FFFFFF"
+        android:fillColor="#00000000" />
+    <!-- Inner frosted dark glass rounded square -->
+    <path
+        android:pathData="M36,34 H72 A6,6 0 0,1 78,40 V68 A6,6 0 0,1 72,74 H36 A6,6 0 0,1 30,68 V40 A6,6 0 0,1 36,34 Z"
+        android:fillColor="#550B1628"
+        android:strokeWidth="1.4"
+        android:strokeColor="#66FFFFFF" />
+    <!-- White specular top rim along ring & glass card -->
+    <path
+        android:pathData="M34,34 H74"
+        android:strokeWidth="2.0"
+        android:strokeColor="#E6FFFFFF"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M34,29 A31,31 0 0,1 74,29"
+        android:strokeWidth="2.2"
+        android:strokeColor="#D9FFFFFF"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <!-- Frosted calendar cells inside -->
+    <path
+        android:pathData="M39,43 H46 V50 H39 Z M50,43 H57 V50 H50 Z M61,43 H68 V50 H61 Z M39,53 H46 V60 H39 Z M50,53 H57 V60 H50 Z M39,63 H46 V70 H39 Z M50,63 H57 V70 H50 Z M61,63 H68 V70 H61 Z"
+        android:fillColor="#CCF1F5F9" />
+    <!-- Sky-blue highlight shift tile -->
+    <path
+        android:pathData="M61,53 H68 V60 H61 Z"
+        android:fillColor="#38BDF8" />
+</vector>

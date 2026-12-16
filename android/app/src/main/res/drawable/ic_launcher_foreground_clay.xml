@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Soft outer drop shadow -->
+    <path
+        android:pathData="M38,31 H72 A14,14 0 0,1 86,45 V71 A14,14 0 0,1 72,85 H38 A14,14 0 0,1 24,71 V45 A14,14 0 0,1 38,31 Z"
+        android:fillColor="#441E1B4B" />
+    <!-- Plump sculpted pastel indigo-cream clay badge -->
+    <path
+        android:pathData="M37,26 H71 A14,14 0 0,1 85,40 V66 A14,14 0 0,1 71,80 H37 A14,14 0 0,1 23,66 V40 A14,14 0 0,1 37,26 Z"
+        android:fillColor="#E0E7FF" />
+    <!-- Top-left plump specular highlight -->
+    <path
+        android:pathData="M37,28 H71 A12,12 0 0,1 83,40 V42 A14,14 0 0,0 71,30 H37 A14,14 0 0,0 25,42 V40 A12,12 0 0,1 37,28 Z"
+        android:fillColor="#D9FFFFFF" />
+    <!-- Plump rounded calendar pills -->
+    <path
+        android:pathData="M34,37 H43 A3,3 0 0,1 46,40 V45 A3,3 0 0,1 43,48 H34 A3,3 0 0,1 31,45 V40 A3,3 0 0,1 34,37 Z M52,37 H61 A3,3 0 0,1 64,40 V45 A3,3 0 0,1 61,48 H52 A3,3 0 0,1 49,45 V40 A3,3 0 0,1 52,37 Z"
+        android:fillColor="#818CF8" />
+    <!-- Sculpted indigo & coral shift pills -->
+    <path
+        android:pathData="M34,54 H54 A4,4 0 0,1 58,58 V65 A4,4 0 0,1 54,69 H34 A4,4 0 0,1 30,65 V58 A4,4 0 0,1 34,54 Z"
+        android:fillColor="#4F46E5" />
+    <path
+        android:pathData="M65,54 H74 A4,4 0 0,1 78,58 V65 A4,4 0 0,1 74,69 H65 A4,4 0 0,1 61,65 V58 A4,4 0 0,1 65,54 Z"
+        android:fillColor="#F43F5E" />
+</vector>

@@ -13,7 +13,10 @@ import '../../../core/theme/style_spec.dart';
 import '../../../domain/finance_service.dart';
 import '../../../domain/models.dart';
 import '../../../domain/report_service.dart';
+import '../../../shared/widgets/craft_selectors.dart';
 import '../../../shared/widgets/craft_surface.dart';
+
+const _allWorkplacesSentinel = '__all_workplaces__';
 
 String _formatMoney(
   int minor, {
@@ -29,6 +32,7 @@ Future<void> showReportsSheet(
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     backgroundColor: Colors.transparent,
     builder: (_) => _ReportsSheetBody(initialMonth: initialMonth),
   );
@@ -190,6 +194,7 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
         content: TextField(
           controller: ctrl,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()]),
           decoration: InputDecoration(
             labelText: isRu ? 'Процент (0–60%)' : 'Percent (0–60%)',
             suffixText: '%',
@@ -247,6 +252,23 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
     TaxMode.custom => isRu ? 'Свой %' : 'Custom %',
   };
 
+  IconData _taxModeIcon(TaxMode mode) => switch (mode) {
+    TaxMode.none => Icons.money_off_csred_outlined,
+    TaxMode.ndfl13 => Icons.account_balance_outlined,
+    TaxMode.selfEmployed4 => Icons.person_outline_rounded,
+    TaxMode.selfEmployed6 => Icons.business_center_outlined,
+    TaxMode.custom => Icons.tune_rounded,
+  };
+
+  String _taxModeBadge(TaxMode mode, PaymentSettings payment) => switch (mode) {
+    TaxMode.none => '0%',
+    TaxMode.ndfl13 => '13%',
+    TaxMode.selfEmployed4 => '4%',
+    TaxMode.selfEmployed6 => '6%',
+    TaxMode.custom =>
+      '${payment.taxPercent.toStringAsFixed(payment.taxPercent % 1 == 0 ? 0 : 1)}%',
+  };
+
   @override
   Widget build(BuildContext context) {
     final asyncState = ref.watch(appControllerProvider);
@@ -274,6 +296,9 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
             !workplaces.any((w) => w.id == _workplaceId)) {
           _workplaceId = null;
         }
+        final selectedWp = _workplaceId == null
+            ? null
+            : workplaces.where((w) => w.id == _workplaceId).firstOrNull;
 
         const finance = FinanceService();
         const reportService = ReportService();
@@ -283,6 +308,10 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
           _selectedMonth,
           workplaceId: _workplaceId,
         );
+        final showExpenses =
+            state.settings.featureModules.expensesEnabled &&
+            summary.expensesMinor > 0;
+        final mask = '•••• ${summary.currency.symbol}';
 
         final monthTitle = DateFormat(
           'LLLL yyyy',
@@ -290,6 +319,9 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
         ).format(_selectedMonth);
 
         return Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.88,
+          ),
           decoration: BoxDecoration(
             color: style.surfaceOverlay,
             borderRadius: BorderRadius.vertical(
@@ -321,6 +353,8 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                       Expanded(
                         child: Text(
                           isRu ? 'Отчёты и налоги' : 'Reports & Tax',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.titleLarge
                               ?.copyWith(fontWeight: style.headingWeight),
                         ),
@@ -381,24 +415,86 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                   ),
                   if (workplaces.isNotEmpty) ...[
                     SizedBox(height: style.elementGap),
-                    DropdownButtonFormField<String?>(
-                      initialValue: _workplaceId,
-                      decoration: InputDecoration(
-                        labelText: isRu ? 'Место работы' : 'Workplace',
-                        prefixIcon: const Icon(Icons.storefront_rounded),
+                    CraftCard(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
                       ),
-                      items: [
-                        DropdownMenuItem<String?>(
-                          value: null,
-                          child: Text(isRu ? 'Все места' : 'All workplaces'),
-                        ),
-                        for (final wp in workplaces)
-                          DropdownMenuItem<String?>(
-                            value: wp.id,
-                            child: Text(wp.name),
+                      onTap: () async {
+                        final picked = await showCraftSelectorSheet<String>(
+                          context: context,
+                          title: isRu ? 'Место работы' : 'Workplace',
+                          items: [
+                            CraftOptionItem<String>(
+                              value: _allWorkplacesSentinel,
+                              title: isRu ? 'Все места' : 'All workplaces',
+                              subtitle: isRu
+                                  ? 'Сводка по всем рабочим точкам'
+                                  : 'Combined summary across all workplaces',
+                              icon: Icons.all_inclusive_rounded,
+                            ),
+                            for (final wp in workplaces)
+                              CraftOptionItem<String>(
+                                value: wp.id,
+                                title: wp.name,
+                                accentColor: Color(wp.colorValue),
+                              ),
+                          ],
+                          selectedValue:
+                              _workplaceId ?? _allWorkplacesSentinel,
+                          searchable: workplaces.length > 5,
+                          isRussian: isRu,
+                        );
+                        if (picked != null) {
+                          setState(() {
+                            _workplaceId = picked == _allWorkplacesSentinel
+                                ? null
+                                : picked;
+                          });
+                        }
+                      },
+                      child: Row(
+                        children: [
+                          if (selectedWp != null)
+                            Container(
+                              width: 12,
+                              height: 12,
+                              decoration: BoxDecoration(
+                                color: Color(selectedWp.colorValue),
+                                shape: BoxShape.circle,
+                              ),
+                            )
+                          else
+                            Icon(
+                              Icons.storefront_rounded,
+                              size: 20,
+                              color: scheme.primary,
+                            ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              isRu ? 'Место работы' : 'Workplace',
+                              style: Theme.of(context).textTheme.bodyMedium,
+                            ),
                           ),
-                      ],
-                      onChanged: (val) => setState(() => _workplaceId = val),
+                          Flexible(
+                            child: Text(
+                              selectedWp?.name ??
+                                  (isRu ? 'Все места' : 'All workplaces'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleSmall
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.unfold_more_rounded,
+                            size: 18,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                   SizedBox(height: style.elementGap),
@@ -409,23 +505,29 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
+                  CraftInlineSelectorGrid<TaxMode>(
+                    columns: 2,
+                    compact: true,
+                    selectedValue: payment.taxMode,
+                    items: [
                       for (final mode in TaxMode.values)
-                        ChoiceChip(
-                          label: Text(_taxModeLabel(mode, isRu)),
-                          selected: payment.taxMode == mode,
-                          onSelected: (_) {
-                            if (mode == TaxMode.custom) {
-                              _promptCustomTaxPercent(state, payment, isRu);
-                            } else {
-                              _updateTaxMode(state, mode);
-                            }
-                          },
+                        CraftOptionItem<TaxMode>(
+                          value: mode,
+                          title: _taxModeLabel(mode, isRu),
+                          icon: _taxModeIcon(mode),
+                          badge: _taxModeBadge(mode, payment),
+                          accentColor: mode == TaxMode.none
+                              ? scheme.onSurfaceVariant
+                              : scheme.primary,
                         ),
                     ],
+                    onChanged: (mode) {
+                      if (mode == TaxMode.custom) {
+                        _promptCustomTaxPercent(state, payment, isRu);
+                      } else {
+                        _updateTaxMode(state, mode);
+                      }
+                    },
                   ),
                   SizedBox(height: style.elementGap),
                   CraftCard(
@@ -434,52 +536,89 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                       children: [
                         _SummaryRow(
                           label: isRu ? 'Начислено (gross)' : 'Gross',
-                          value: _formatMoney(summary.grossMinor, currency: summary.currency, isRu: isRu),
+                          value: _formatMoney(
+                            summary.grossMinor,
+                            currency: summary.currency,
+                            isRu: isRu,
+                          ),
                           hidden: hidden,
+                          mask: mask,
                         ),
                         const Divider(height: 16),
                         _SummaryRow(
                           label: isRu
                               ? 'Налог (${payment.effectiveTaxPercent.toStringAsFixed(payment.effectiveTaxPercent % 1 == 0 ? 0 : 1)}%)'
                               : 'Tax (${payment.effectiveTaxPercent.toStringAsFixed(payment.effectiveTaxPercent % 1 == 0 ? 0 : 1)}%)',
-                          value: _formatMoney(summary.taxMinor, currency: summary.currency, isRu: isRu),
+                          value: _formatMoney(
+                            summary.taxMinor,
+                            currency: summary.currency,
+                            isRu: isRu,
+                          ),
                           hidden: hidden,
+                          mask: mask,
                           valueColor: scheme.error,
                         ),
                         const Divider(height: 16),
                         _SummaryRow(
                           label: isRu ? 'На руки (net)' : 'Net',
-                          value: _formatMoney(summary.netMinor, currency: summary.currency, isRu: isRu),
+                          value: _formatMoney(
+                            summary.netMinor,
+                            currency: summary.currency,
+                            isRu: isRu,
+                          ),
                           hidden: hidden,
+                          mask: mask,
                           emphasize: true,
                         ),
-                        if (summary.expensesMinor > 0) ...[
+                        if (showExpenses) ...[
                           const Divider(height: 16),
                           _SummaryRow(
                             label: isRu ? 'Рабочие расходы' : 'Work expenses',
-                            value: _formatMoney(summary.expensesMinor, currency: summary.currency, isRu: isRu),
+                            value: _formatMoney(
+                              summary.expensesMinor,
+                              currency: summary.currency,
+                              isRu: isRu,
+                            ),
                             hidden: hidden,
+                            mask: mask,
                             valueColor: scheme.error,
                           ),
                           const SizedBox(height: 6),
                           _SummaryRow(
-                            label: isRu ? 'Чистыми после расходов' : 'Net after expenses',
-                            value: _formatMoney(summary.netAfterExpensesMinor, currency: summary.currency, isRu: isRu),
+                            label: isRu
+                                ? 'Чистыми после расходов'
+                                : 'Net after expenses',
+                            value: _formatMoney(
+                              summary.netAfterExpensesMinor,
+                              currency: summary.currency,
+                              isRu: isRu,
+                            ),
                             hidden: hidden,
+                            mask: mask,
                             emphasize: true,
                           ),
                         ],
                         const Divider(height: 16),
                         _SummaryRow(
                           label: isRu ? 'Всего выплачено' : 'Total paid',
-                          value: _formatMoney(summary.totalPaidMinor, currency: summary.currency, isRu: isRu),
+                          value: _formatMoney(
+                            summary.totalPaidMinor,
+                            currency: summary.currency,
+                            isRu: isRu,
+                          ),
                           hidden: hidden,
+                          mask: mask,
                         ),
                         const SizedBox(height: 8),
                         _SummaryRow(
                           label: isRu ? 'К выдаче' : 'Remaining due',
-                          value: _formatMoney(summary.totalDueMinor, currency: summary.currency, isRu: isRu),
+                          value: _formatMoney(
+                            summary.totalDueMinor,
+                            currency: summary.currency,
+                            isRu: isRu,
+                          ),
                           hidden: hidden,
+                          mask: mask,
                           emphasize: true,
                           valueColor: scheme.primary,
                         ),
@@ -506,6 +645,7 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                             isRu: isRu,
                           ),
                           hidden: hidden,
+                          mask: mask,
                         ),
                         const SizedBox(height: 6),
                         _SummaryRow(
@@ -516,6 +656,7 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                             isRu: isRu,
                           ),
                           hidden: hidden,
+                          mask: mask,
                         ),
                         const SizedBox(height: 6),
                         _SummaryRow(
@@ -526,6 +667,7 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                             isRu: isRu,
                           ),
                           hidden: hidden,
+                          mask: mask,
                           emphasize: summary.advanceDueMinor > 0,
                           valueColor: summary.advanceDueMinor > 0
                               ? scheme.error
@@ -540,6 +682,7 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                             isRu: isRu,
                           ),
                           hidden: hidden,
+                          mask: mask,
                         ),
                         const SizedBox(height: 6),
                         _SummaryRow(
@@ -550,6 +693,7 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                             isRu: isRu,
                           ),
                           hidden: hidden,
+                          mask: mask,
                         ),
                         const SizedBox(height: 6),
                         _SummaryRow(
@@ -560,6 +704,7 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                             isRu: isRu,
                           ),
                           hidden: hidden,
+                          mask: mask,
                           emphasize: true,
                           valueColor: scheme.primary,
                         ),
@@ -625,6 +770,7 @@ class _SummaryRow extends StatelessWidget {
     required this.label,
     required this.value,
     required this.hidden,
+    required this.mask,
     this.emphasize = false,
     this.valueColor,
   });
@@ -632,6 +778,7 @@ class _SummaryRow extends StatelessWidget {
   final String label;
   final String value;
   final bool hidden;
+  final String mask;
   final bool emphasize;
   final Color? valueColor;
 
@@ -644,7 +791,7 @@ class _SummaryRow extends StatelessWidget {
         Expanded(
           child: Text(
             label,
-            maxLines: 1,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodyMedium?.copyWith(
               color: emphasize ? scheme.onSurface : scheme.onSurfaceVariant,
@@ -653,18 +800,21 @@ class _SummaryRow extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 12),
-        CraftMoneyText(
-          value,
-          hidden: hidden,
-          style:
-              (emphasize
-                      ? theme.textTheme.titleMedium
-                      : theme.textTheme.bodyLarge)
-                  ?.copyWith(
-                    color: valueColor ?? scheme.onSurface,
-                    fontWeight: emphasize ? FontWeight.w800 : FontWeight.w600,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
+        Flexible(
+          child: CraftMoneyText(
+            value,
+            hidden: hidden,
+            mask: mask,
+            style:
+                (emphasize
+                        ? theme.textTheme.titleMedium
+                        : theme.textTheme.bodyLarge)
+                    ?.copyWith(
+                      color: valueColor ?? scheme.onSurface,
+                      fontWeight: emphasize ? FontWeight.w800 : FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+          ),
         ),
       ],
     );

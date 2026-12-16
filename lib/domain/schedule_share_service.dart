@@ -22,12 +22,7 @@ class ScheduleShareService {
     final targetMonth = DateTime(month.year, month.month, 1);
     final nextMonth = DateTime(month.year, month.month + 1, 1);
     final schedule = finance.scheduleForWorkplace(state, workplaceId);
-    final workplaceName = workplaceId == null
-        ? null
-        : state.workplaces
-              .where((w) => w.id == workplaceId)
-              .firstOrNull
-              ?.name;
+    final scopedWorkplaceName = _workplaceName(state, workplaceId);
 
     final buf = StringBuffer()
       ..writeln('BEGIN:VCALENDAR')
@@ -42,55 +37,63 @@ class ScheduleShareService {
       day.isBefore(nextMonth);
       day = day.add(const Duration(days: 1))
     ) {
-      final recorded = state.shifts.where((s) {
-        if (workplaceId != null && s.workplaceId != workplaceId) return false;
-        return s.date.year == day.year &&
-            s.date.month == day.month &&
-            s.date.day == day.day;
-      }).firstOrNull;
+      final recordedShifts = _shiftsForDay(state, day, workplaceId: workplaceId);
+      final dayStamp = DateFormat('yyyyMMdd').format(day);
 
-      DateTime? start;
-      DateTime? end;
-      var summary = '';
-      var description = '';
-
-      if (recorded != null) {
-        if (!recorded.kind.isWorking) {
-          start = DateTime(day.year, day.month, day.day, 9, 0);
-          end = DateTime(day.year, day.month, day.day, 18, 0);
-          summary = _shiftKindLabel(recorded.kind, isRussian);
-        } else {
-          start = recorded.actualStart;
-          end = recorded.actualEnd.isBefore(recorded.actualStart)
-              ? recorded.actualEnd.add(const Duration(days: 1))
-              : recorded.actualEnd;
-          summary = isRussian ? 'Рабочая смена' : 'Work shift';
+      if (recordedShifts.isNotEmpty) {
+        for (var i = 0; i < recordedShifts.length; i++) {
+          final recorded = recordedShifts[i];
+          final DateTime start;
+          final DateTime end;
+          var summary = '';
+          if (!recorded.kind.isWorking) {
+            start = DateTime(day.year, day.month, day.day, 9, 0);
+            end = DateTime(day.year, day.month, day.day, 18, 0);
+            summary = _shiftKindLabel(recorded.kind, isRussian);
+          } else {
+            start = recorded.actualStart;
+            end = recorded.actualEnd.isBefore(recorded.actualStart)
+                ? recorded.actualEnd.add(const Duration(days: 1))
+                : recorded.actualEnd;
+            summary = isRussian ? 'Рабочая смена' : 'Work shift';
+          }
+          final wpName =
+              scopedWorkplaceName ?? _workplaceName(state, recorded.workplaceId);
+          if (wpName != null && wpName.isNotEmpty) {
+            summary = '$summary ($wpName)';
+          }
+          final description = recorded.comment;
+          final uid =
+              'ag-$dayStamp-${workplaceId ?? 'main'}-$i@aperturegrafik.app';
+          _writeIcsEvent(
+            buf: buf,
+            uid: uid,
+            stamp: stamp,
+            start: start,
+            end: end,
+            summary: summary,
+            description: description,
+          );
         }
-        description = recorded.comment;
       } else if (scheduleService.isWorkDay(schedule, day)) {
-        start = scheduleService.startAt(schedule, day);
-        end = scheduleService.endAt(schedule, day);
-        summary = isRussian ? 'Смена по графику' : 'Scheduled shift';
+        final start = scheduleService.startAt(schedule, day);
+        final end = scheduleService.endAt(schedule, day);
+        var summary = isRussian ? 'Смена по графику' : 'Scheduled shift';
+        if (scopedWorkplaceName != null && scopedWorkplaceName.isNotEmpty) {
+          summary = '$summary ($scopedWorkplaceName)';
+        }
+        final uid =
+            'ag-$dayStamp-${workplaceId ?? 'main'}-0@aperturegrafik.app';
+        _writeIcsEvent(
+          buf: buf,
+          uid: uid,
+          stamp: stamp,
+          start: start,
+          end: end,
+          summary: summary,
+          description: '',
+        );
       }
-
-      if (start == null || end == null) continue;
-      if (workplaceName != null && workplaceName.isNotEmpty) {
-        summary = '$summary ($workplaceName)';
-      }
-
-      final uid =
-          'ag-${DateFormat('yyyyMMdd').format(day)}-${workplaceId ?? 'main'}@aperturegrafik.app';
-      buf
-        ..writeln('BEGIN:VEVENT')
-        ..writeln('UID:$uid')
-        ..writeln('DTSTAMP:$stamp')
-        ..writeln('DTSTART:${_icsLocalDateTime(start)}')
-        ..writeln('DTEND:${_icsLocalDateTime(end)}')
-        ..writeln('SUMMARY:${_escapeIcs(summary)}')
-        ..writeln(
-          'DESCRIPTION:${_escapeIcs(description.isEmpty ? 'Aperture Grafik' : description)}',
-        )
-        ..writeln('END:VEVENT');
     }
 
     buf.writeln('END:VCALENDAR');
@@ -106,6 +109,7 @@ class ScheduleShareService {
     final targetMonth = DateTime(month.year, month.month, 1);
     final nextMonth = DateTime(month.year, month.month + 1, 1);
     final schedule = finance.scheduleForWorkplace(state, workplaceId);
+    final scopedWorkplaceName = _workplaceName(state, workplaceId);
     final locale = isRussian ? 'ru_RU' : 'en_US';
     final title = DateFormat('LLLL yyyy', locale).format(targetMonth);
     final dayFmt = DateFormat('dd.MM (EE)', locale);
@@ -122,20 +126,24 @@ class ScheduleShareService {
       day.isBefore(nextMonth);
       day = day.add(const Duration(days: 1))
     ) {
-      final recorded = state.shifts.where((s) {
-        if (workplaceId != null && s.workplaceId != workplaceId) return false;
-        return s.date.year == day.year &&
-            s.date.month == day.month &&
-            s.date.day == day.day;
-      }).firstOrNull;
+      final recordedShifts = _shiftsForDay(state, day, workplaceId: workplaceId);
 
-      if (recorded != null) {
-        if (!recorded.kind.isWorking) {
-          lines.add('${dayFmt.format(day)} — ${_shiftKindLabel(recorded.kind, isRussian)}');
-        } else {
-          lines.add(
-            '${dayFmt.format(day)} — ${timeFmt.format(recorded.actualStart)}–${timeFmt.format(recorded.actualEnd)}',
-          );
+      if (recordedShifts.isNotEmpty) {
+        for (final recorded in recordedShifts) {
+          final wpName = workplaceId == null
+              ? _workplaceName(state, recorded.workplaceId)
+              : scopedWorkplaceName;
+          final wpSuffix =
+              (wpName != null && wpName.isNotEmpty) ? ' ($wpName)' : '';
+          if (!recorded.kind.isWorking) {
+            lines.add(
+              '${dayFmt.format(day)} — ${_shiftKindLabel(recorded.kind, isRussian)}$wpSuffix',
+            );
+          } else {
+            lines.add(
+              '${dayFmt.format(day)} — ${timeFmt.format(recorded.actualStart)}–${timeFmt.format(recorded.actualEnd)}$wpSuffix',
+            );
+          }
         }
       } else if (scheduleService.isWorkDay(schedule, day)) {
         final s = scheduleService.startAt(schedule, day);
@@ -148,6 +156,55 @@ class ScheduleShareService {
       lines.add(isRussian ? 'Нет смен в этом месяце' : 'No shifts this month');
     }
     return lines.join('\n');
+  }
+
+  List<Shift> _shiftsForDay(
+    AppState state,
+    DateTime day, {
+    String? workplaceId,
+  }) {
+    final list = state.shifts.where((s) {
+      if (workplaceId != null && s.workplaceId != workplaceId) return false;
+      return s.date.year == day.year &&
+          s.date.month == day.month &&
+          s.date.day == day.day;
+    }).toList()
+      ..sort((a, b) {
+        final byStart = a.actualStart.compareTo(b.actualStart);
+        if (byStart != 0) return byStart;
+        return a.createdAt.compareTo(b.createdAt);
+      });
+    return list;
+  }
+
+  String? _workplaceName(AppState state, String? workplaceId) {
+    if (workplaceId == null) return null;
+    for (final w in state.workplaces) {
+      if (w.id == workplaceId) return w.name;
+    }
+    return null;
+  }
+
+  void _writeIcsEvent({
+    required StringBuffer buf,
+    required String uid,
+    required String stamp,
+    required DateTime start,
+    required DateTime end,
+    required String summary,
+    required String description,
+  }) {
+    buf
+      ..writeln('BEGIN:VEVENT')
+      ..writeln('UID:$uid')
+      ..writeln('DTSTAMP:$stamp')
+      ..writeln('DTSTART:${_icsLocalDateTime(start)}')
+      ..writeln('DTEND:${_icsLocalDateTime(end)}')
+      ..writeln('SUMMARY:${_escapeIcs(summary)}')
+      ..writeln(
+        'DESCRIPTION:${_escapeIcs(description.isEmpty ? 'Aperture Grafik' : description)}',
+      )
+      ..writeln('END:VEVENT');
   }
 
   String _icsLocalDateTime(DateTime dt) =>

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Brushed aluminum dial ring -->
+    <path
+        android:pathData="M54,22 A32,32 0 1,1 53.99,22 Z"
+        android:strokeWidth="2.8"
+        android:strokeColor="#9CA3AF"
+        android:fillColor="#00000000" />
+    <!-- 12 precision dial ticks -->
+    <path
+        android:pathData="M54,24 V28 M54,80 V84 M24,54 H28 M80,54 H84 M69,28 L67,31.5 M39,80 L41,76.5 M80,39 L76.5,41 M28,69 L31.5,67 M80,69 L76.5,67 M28,39 L31.5,41 M69,80 L67,76.5 M39,28 L41,31.5"
+        android:strokeWidth="1.8"
+        android:strokeColor="#D1D5DB"
+        android:strokeLineCap="round" />
+    <!-- Recessed glass window -->
+    <path
+        android:pathData="M35,38 H73 A4,4 0 0,1 77,42 V66 A4,4 0 0,1 73,70 H35 A4,4 0 0,1 31,66 V42 A4,4 0 0,1 35,38 Z"
+        android:fillColor="#141619"
+        android:strokeWidth="1.4"
+        android:strokeColor="#525866" />
+    <!-- Top glass reflection -->
+    <path
+        android:pathData="M34,40 H74"
+        android:strokeWidth="1.2"
+        android:strokeColor="#44FFFFFF" />
+    <!-- Braun amber & emerald indicator bars + crisp calendar ticks -->
+    <path
+        android:pathData="M37,46 H57 V51 H37 Z"
+        android:fillColor="#F59E0B" />
+    <path
+        android:pathData="M60,46 H71 V51 H60 Z"
+        android:fillColor="#E5E7EB" />
+    <path
+        android:pathData="M37,56 H50 V61 H37 Z"
+        android:fillColor="#10B981" />
+    <path
+        android:pathData="M53,56 H71 V61 H53 Z"
+        android:fillColor="#6B7280" />
+</vector>

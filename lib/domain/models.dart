@@ -70,7 +70,18 @@ AppDesignStyle parseAppDesignStyle(String? raw) {
   }
 }
 
-enum ScheduleType { threeThree, twoTwo, fiveTwo, weekdays }
+enum ScheduleType {
+  threeThree,
+  twoTwo,
+  fiveTwo,
+  weekdays,
+  oneTwo,
+  oneThree,
+  twoTwoThree,
+  fourTwo,
+  customCycle,
+  manual,
+}
 
 enum ShiftKind {
   scheduled,
@@ -88,9 +99,231 @@ enum TaxMode { none, ndfl13, selfEmployed4, selfEmployed6, custom }
 
 enum PayoutKind { advance, salary }
 
+enum PayoutCycle { twiceMonthly, daily, weekly, biweekly, monthly }
+
 enum AdvanceCalculationMode { percent, shiftsWorked, fixedAmount, hourly }
 
-enum SalaryCalculationMode { daily, hourly, combined }
+enum SalaryCalculationMode { daily, hourly, combined, customFormula }
+
+enum LauncherIconStyle {
+  swiss,
+  swissPaper,
+  liquidGlass,
+  braun,
+  neobrutal,
+  clay,
+}
+
+enum WidgetStyleSync {
+  followApp,
+  swiss,
+  liquidGlass,
+  skeuomorphism,
+  neumorphism,
+  neobrutalism,
+  claymorphism,
+}
+
+enum RecurringExpenseFrequency { perShift, monthly }
+
+class RevenueTier {
+  const RevenueTier({required this.minRevenueMinor, required this.percent});
+
+  final int minRevenueMinor;
+  final double percent;
+
+  RevenueTier copyWith({int? minRevenueMinor, double? percent}) => RevenueTier(
+    minRevenueMinor: (minRevenueMinor ?? this.minRevenueMinor).clamp(
+      0,
+      1 << 60,
+    ),
+    percent: (percent ?? this.percent).clamp(0.0, 100.0).toDouble(),
+  );
+
+  Map<String, dynamic> toJson() => {
+    'minRevenueMinor': minRevenueMinor,
+    'percent': percent,
+  };
+
+  factory RevenueTier.fromJson(Map<String, dynamic> json) => RevenueTier(
+    minRevenueMinor: ((json['minRevenueMinor'] as num?)?.toInt() ?? 0).clamp(
+      0,
+      1 << 60,
+    ),
+    percent: ((json['percent'] as num?)?.toDouble() ?? 0)
+        .clamp(0.0, 100.0)
+        .toDouble(),
+  );
+
+  static List<RevenueTier> sortTiers(Iterable<RevenueTier> tiers) {
+    final sorted = tiers.toList()
+      ..sort((a, b) => a.minRevenueMinor.compareTo(b.minRevenueMinor));
+    return sorted;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RevenueTier &&
+          minRevenueMinor == other.minRevenueMinor &&
+          percent == other.percent;
+
+  @override
+  int get hashCode => Object.hash(minRevenueMinor, percent);
+}
+
+class ActiveShiftTimer {
+  const ActiveShiftTimer({
+    required this.id,
+    required this.startedAt,
+    this.pausedAt,
+    this.accumulatedPauseSeconds = 0,
+    this.workplaceId,
+    this.isPaused = false,
+  });
+
+  final String id;
+  final DateTime startedAt;
+  final DateTime? pausedAt;
+  final int accumulatedPauseSeconds;
+  final String? workplaceId;
+  final bool isPaused;
+
+  int workedSecondsAt(DateTime now) {
+    final currentPauseSeconds =
+        isPaused && pausedAt != null && now.isAfter(pausedAt!)
+        ? now.difference(pausedAt!).inSeconds
+        : 0;
+    final totalPaused =
+        (accumulatedPauseSeconds < 0 ? 0 : accumulatedPauseSeconds) +
+        currentPauseSeconds;
+    final elapsed = now.difference(startedAt).inSeconds - totalPaused;
+    return elapsed < 0 ? 0 : elapsed;
+  }
+
+  ActiveShiftTimer copyWith({
+    String? id,
+    DateTime? startedAt,
+    DateTime? pausedAt,
+    bool clearPausedAt = false,
+    int? accumulatedPauseSeconds,
+    String? workplaceId,
+    bool clearWorkplaceId = false,
+    bool? isPaused,
+  }) => ActiveShiftTimer(
+    id: id ?? this.id,
+    startedAt: startedAt ?? this.startedAt,
+    pausedAt: clearPausedAt ? null : pausedAt ?? this.pausedAt,
+    accumulatedPauseSeconds:
+        (accumulatedPauseSeconds ?? this.accumulatedPauseSeconds).clamp(
+          0,
+          1 << 30,
+        ),
+    workplaceId: clearWorkplaceId ? null : workplaceId ?? this.workplaceId,
+    isPaused: isPaused ?? this.isPaused,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'startedAt': startedAt.toIso8601String(),
+    if (pausedAt != null) 'pausedAt': pausedAt!.toIso8601String(),
+    'accumulatedPauseSeconds': accumulatedPauseSeconds,
+    if (workplaceId != null) 'workplaceId': workplaceId,
+    'isPaused': isPaused,
+  };
+
+  factory ActiveShiftTimer.fromJson(Map<String, dynamic> json) =>
+      ActiveShiftTimer(
+        id: json['id'] as String? ?? '',
+        startedAt:
+            DateTime.tryParse(json['startedAt'] as String? ?? '') ??
+            DateTime.now(),
+        pausedAt: json['pausedAt'] != null
+            ? DateTime.tryParse(json['pausedAt'] as String)
+            : null,
+        accumulatedPauseSeconds:
+            ((json['accumulatedPauseSeconds'] as num?)?.toInt() ?? 0).clamp(
+              0,
+              1 << 30,
+            ),
+        workplaceId: json['workplaceId'] as String?,
+        isPaused: json['isPaused'] as bool? ?? false,
+      );
+}
+
+class RecurringExpenseRule {
+  const RecurringExpenseRule({
+    required this.id,
+    required this.title,
+    required this.category,
+    required this.amountMinor,
+    required this.frequency,
+    this.dayOfMonth = 1,
+    this.workplaceId,
+    this.enabled = true,
+  });
+
+  final String id;
+  final String title;
+  final ExpenseCategory category;
+  final int amountMinor;
+  final RecurringExpenseFrequency frequency;
+  final int dayOfMonth;
+  final String? workplaceId;
+  final bool enabled;
+
+  RecurringExpenseRule copyWith({
+    String? title,
+    ExpenseCategory? category,
+    int? amountMinor,
+    RecurringExpenseFrequency? frequency,
+    int? dayOfMonth,
+    String? workplaceId,
+    bool clearWorkplaceId = false,
+    bool? enabled,
+  }) => RecurringExpenseRule(
+    id: id,
+    title: title ?? this.title,
+    category: category ?? this.category,
+    amountMinor: (amountMinor ?? this.amountMinor).clamp(0, 1 << 60),
+    frequency: frequency ?? this.frequency,
+    dayOfMonth: (dayOfMonth ?? this.dayOfMonth).clamp(1, 31),
+    workplaceId: clearWorkplaceId ? null : workplaceId ?? this.workplaceId,
+    enabled: enabled ?? this.enabled,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'category': category.name,
+    'amountMinor': amountMinor,
+    'frequency': frequency.name,
+    'dayOfMonth': dayOfMonth,
+    if (workplaceId != null) 'workplaceId': workplaceId,
+    'enabled': enabled,
+  };
+
+  factory RecurringExpenseRule.fromJson(Map<String, dynamic> json) =>
+      RecurringExpenseRule(
+        id: json['id'] as String? ?? '',
+        title: json['title'] as String? ?? '',
+        category: ExpenseCategory.values.byNameOr(
+          json['category'] as String?,
+          ExpenseCategory.other,
+        ),
+        amountMinor: ((json['amountMinor'] as num?)?.toInt() ?? 0).clamp(
+          0,
+          1 << 60,
+        ),
+        frequency: RecurringExpenseFrequency.values.byNameOr(
+          json['frequency'] as String?,
+          RecurringExpenseFrequency.perShift,
+        ),
+        dayOfMonth: ((json['dayOfMonth'] as num?)?.toInt() ?? 1).clamp(1, 31),
+        workplaceId: json['workplaceId'] as String?,
+        enabled: json['enabled'] as bool? ?? true,
+      );
+}
 
 class FeatureModules {
   const FeatureModules({
@@ -103,6 +336,9 @@ class FeatureModules {
     this.scheduleShareEnabled = true,
     this.homeWidgetEnabled = true,
     this.advancedAnalyticsEnabled = true,
+    this.simulatorEnabled = true,
+    this.timerEnabled = true,
+    this.recurringExpensesEnabled = true,
   });
 
   final bool reportsAndTaxEnabled;
@@ -114,6 +350,9 @@ class FeatureModules {
   final bool scheduleShareEnabled;
   final bool homeWidgetEnabled;
   final bool advancedAnalyticsEnabled;
+  final bool simulatorEnabled;
+  final bool timerEnabled;
+  final bool recurringExpensesEnabled;
 
   FeatureModules copyWith({
     bool? reportsAndTaxEnabled,
@@ -125,6 +364,9 @@ class FeatureModules {
     bool? scheduleShareEnabled,
     bool? homeWidgetEnabled,
     bool? advancedAnalyticsEnabled,
+    bool? simulatorEnabled,
+    bool? timerEnabled,
+    bool? recurringExpensesEnabled,
   }) => FeatureModules(
     reportsAndTaxEnabled: reportsAndTaxEnabled ?? this.reportsAndTaxEnabled,
     goalsEnabled: goalsEnabled ?? this.goalsEnabled,
@@ -139,6 +381,10 @@ class FeatureModules {
     homeWidgetEnabled: homeWidgetEnabled ?? this.homeWidgetEnabled,
     advancedAnalyticsEnabled:
         advancedAnalyticsEnabled ?? this.advancedAnalyticsEnabled,
+    simulatorEnabled: simulatorEnabled ?? this.simulatorEnabled,
+    timerEnabled: timerEnabled ?? this.timerEnabled,
+    recurringExpensesEnabled:
+        recurringExpensesEnabled ?? this.recurringExpensesEnabled,
   );
 
   Map<String, dynamic> toJson() => {
@@ -151,6 +397,9 @@ class FeatureModules {
     'scheduleShareEnabled': scheduleShareEnabled,
     'homeWidgetEnabled': homeWidgetEnabled,
     'advancedAnalyticsEnabled': advancedAnalyticsEnabled,
+    'simulatorEnabled': simulatorEnabled,
+    'timerEnabled': timerEnabled,
+    'recurringExpensesEnabled': recurringExpensesEnabled,
   };
 
   factory FeatureModules.fromJson(Map<String, dynamic> json) => FeatureModules(
@@ -166,6 +415,9 @@ class FeatureModules {
     homeWidgetEnabled: json['homeWidgetEnabled'] as bool? ?? true,
     advancedAnalyticsEnabled:
         json['advancedAnalyticsEnabled'] as bool? ?? true,
+    simulatorEnabled: json['simulatorEnabled'] as bool? ?? true,
+    timerEnabled: json['timerEnabled'] as bool? ?? true,
+    recurringExpensesEnabled: json['recurringExpensesEnabled'] as bool? ?? true,
   );
 }
 
@@ -216,6 +468,10 @@ class AppSettings {
     this.featureModules = const FeatureModules(),
     this.activeWorkplaceId,
     this.widgetPrivacyMode = WidgetPrivacyMode.respectPrivacy,
+    this.launcherIcon = LauncherIconStyle.swiss,
+    this.widgetStyleSync = WidgetStyleSync.followApp,
+    this.widgetDarkModeFollowApp = true,
+    this.activeShiftTimer,
   });
 
   final AppLanguage language;
@@ -234,6 +490,10 @@ class AppSettings {
   final FeatureModules featureModules;
   final String? activeWorkplaceId;
   final WidgetPrivacyMode widgetPrivacyMode;
+  final LauncherIconStyle launcherIcon;
+  final WidgetStyleSync widgetStyleSync;
+  final bool widgetDarkModeFollowApp;
+  final ActiveShiftTimer? activeShiftTimer;
 
   AppSettings copyWith({
     AppLanguage? language,
@@ -253,6 +513,11 @@ class AppSettings {
     String? activeWorkplaceId,
     bool clearActiveWorkplaceId = false,
     WidgetPrivacyMode? widgetPrivacyMode,
+    LauncherIconStyle? launcherIcon,
+    WidgetStyleSync? widgetStyleSync,
+    bool? widgetDarkModeFollowApp,
+    ActiveShiftTimer? activeShiftTimer,
+    bool clearActiveShiftTimer = false,
   }) => AppSettings(
     language: language ?? this.language,
     currency: currency ?? this.currency,
@@ -274,6 +539,13 @@ class AppSettings {
         ? null
         : activeWorkplaceId ?? this.activeWorkplaceId,
     widgetPrivacyMode: widgetPrivacyMode ?? this.widgetPrivacyMode,
+    launcherIcon: launcherIcon ?? this.launcherIcon,
+    widgetStyleSync: widgetStyleSync ?? this.widgetStyleSync,
+    widgetDarkModeFollowApp:
+        widgetDarkModeFollowApp ?? this.widgetDarkModeFollowApp,
+    activeShiftTimer: clearActiveShiftTimer
+        ? null
+        : activeShiftTimer ?? this.activeShiftTimer,
   );
 
   Map<String, dynamic> toJson() => {
@@ -293,6 +565,11 @@ class AppSettings {
     'featureModules': featureModules.toJson(),
     if (activeWorkplaceId != null) 'activeWorkplaceId': activeWorkplaceId,
     'widgetPrivacyMode': widgetPrivacyMode.name,
+    'launcherIcon': launcherIcon.name,
+    'widgetStyleSync': widgetStyleSync.name,
+    'widgetDarkModeFollowApp': widgetDarkModeFollowApp,
+    if (activeShiftTimer != null)
+      'activeShiftTimer': activeShiftTimer!.toJson(),
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -330,6 +607,21 @@ class AppSettings {
         json['widgetPrivacyMode'] as String?,
         WidgetPrivacyMode.respectPrivacy,
       ),
+      launcherIcon: LauncherIconStyle.values.byNameOr(
+        json['launcherIcon'] as String?,
+        LauncherIconStyle.swiss,
+      ),
+      widgetStyleSync: WidgetStyleSync.values.byNameOr(
+        json['widgetStyleSync'] as String?,
+        WidgetStyleSync.followApp,
+      ),
+      widgetDarkModeFollowApp:
+          json['widgetDarkModeFollowApp'] as bool? ?? true,
+      activeShiftTimer: json['activeShiftTimer'] is Map
+          ? ActiveShiftTimer.fromJson(
+              Map<String, dynamic>.from(json['activeShiftTimer'] as Map),
+            )
+          : null,
     );
   }
 }
@@ -341,6 +633,8 @@ class Schedule {
     required this.weekdays,
     required this.start,
     required this.end,
+    this.customWorkDays = 2,
+    this.customRestDays = 2,
   });
 
   final ScheduleType type;
@@ -348,6 +642,8 @@ class Schedule {
   final Set<int> weekdays;
   final WorkTime start;
   final WorkTime end;
+  final int customWorkDays;
+  final int customRestDays;
 
   Schedule copyWith({
     ScheduleType? type,
@@ -355,12 +651,16 @@ class Schedule {
     Set<int>? weekdays,
     WorkTime? start,
     WorkTime? end,
+    int? customWorkDays,
+    int? customRestDays,
   }) => Schedule(
     type: type ?? this.type,
     anchorDate: anchorDate ?? this.anchorDate,
     weekdays: weekdays ?? this.weekdays,
     start: start ?? this.start,
     end: end ?? this.end,
+    customWorkDays: (customWorkDays ?? this.customWorkDays).clamp(1, 365),
+    customRestDays: (customRestDays ?? this.customRestDays).clamp(1, 365),
   );
 
   Map<String, dynamic> toJson() => {
@@ -369,6 +669,8 @@ class Schedule {
     'weekdays': weekdays.toList(),
     'start': start.toJson(),
     'end': end.toJson(),
+    'customWorkDays': customWorkDays,
+    'customRestDays': customRestDays,
   };
 
   factory Schedule.fromJson(Map<String, dynamic> json) => Schedule(
@@ -388,7 +690,16 @@ class Schedule {
     end: WorkTime.fromJson(
       Map<String, dynamic>.from(json['end'] as Map? ?? const {}),
     ),
+    customWorkDays:
+        ((json['customWorkDays'] as num?)?.toInt() ?? 2).clamp(1, 365),
+    customRestDays:
+        ((json['customRestDays'] as num?)?.toInt() ?? 2).clamp(1, 365),
   );
+}
+
+double? _clampOvertimeThreshold(double? raw) {
+  if (raw == null || !raw.isFinite) return null;
+  return raw.clamp(0.25, 24.0).toDouble();
 }
 
 class PaymentSettings {
@@ -410,6 +721,10 @@ class PaymentSettings {
     this.overtimeMultiplier = 1.5,
     this.holidayMultiplier = 2.0,
     this.nightBonusPercent = 0,
+    this.customFormula,
+    this.revenueTiers = const [],
+    this.payoutCycle = PayoutCycle.twiceMonthly,
+    this.shiftWeekendPayout = false,
   });
 
   final int dailyRateMinor;
@@ -429,6 +744,10 @@ class PaymentSettings {
   final double overtimeMultiplier;
   final double holidayMultiplier;
   final double nightBonusPercent;
+  final String? customFormula;
+  final List<RevenueTier> revenueTiers;
+  final PayoutCycle payoutCycle;
+  final bool shiftWeekendPayout;
 
   int get salaryPercent => (100 - advancePercent.clamp(0, 100)).clamp(0, 100);
 
@@ -466,6 +785,11 @@ class PaymentSettings {
     double? overtimeMultiplier,
     double? holidayMultiplier,
     double? nightBonusPercent,
+    String? customFormula,
+    bool clearCustomFormula = false,
+    List<RevenueTier>? revenueTiers,
+    PayoutCycle? payoutCycle,
+    bool? shiftWeekendPayout,
   }) => PaymentSettings(
     dailyRateMinor: dailyRateMinor ?? this.dailyRateMinor,
     revenuePercent: revenuePercent ?? this.revenuePercent,
@@ -482,7 +806,9 @@ class PaymentSettings {
     pricesAreNet: pricesAreNet ?? this.pricesAreNet,
     overtimeThresholdHours: clearOvertimeThresholdHours
         ? null
-        : overtimeThresholdHours ?? this.overtimeThresholdHours,
+        : _clampOvertimeThreshold(
+            overtimeThresholdHours ?? this.overtimeThresholdHours,
+          ),
     overtimeMultiplier: (overtimeMultiplier ?? this.overtimeMultiplier)
         .clamp(1.0, 5.0)
         .toDouble(),
@@ -492,6 +818,14 @@ class PaymentSettings {
     nightBonusPercent: (nightBonusPercent ?? this.nightBonusPercent)
         .clamp(0.0, 200.0)
         .toDouble(),
+    customFormula: clearCustomFormula
+        ? null
+        : customFormula ?? this.customFormula,
+    revenueTiers: revenueTiers != null
+        ? RevenueTier.sortTiers(revenueTiers)
+        : this.revenueTiers,
+    payoutCycle: payoutCycle ?? this.payoutCycle,
+    shiftWeekendPayout: shiftWeekendPayout ?? this.shiftWeekendPayout,
   );
 
   Map<String, dynamic> toJson() => {
@@ -513,6 +847,11 @@ class PaymentSettings {
     'overtimeMultiplier': overtimeMultiplier,
     'holidayMultiplier': holidayMultiplier,
     'nightBonusPercent': nightBonusPercent,
+    if (customFormula != null) 'customFormula': customFormula,
+    if (revenueTiers.isNotEmpty)
+      'revenueTiers': revenueTiers.map((t) => t.toJson()).toList(),
+    'payoutCycle': payoutCycle.name,
+    'shiftWeekendPayout': shiftWeekendPayout,
   };
 
   factory PaymentSettings.fromJson(Map<String, dynamic> json) =>
@@ -550,8 +889,9 @@ class PaymentSettings {
             .clamp(0, 60)
             .toDouble(),
         pricesAreNet: json['pricesAreNet'] as bool? ?? true,
-        overtimeThresholdHours: (json['overtimeThresholdHours'] as num?)
-            ?.toDouble(),
+        overtimeThresholdHours: _clampOvertimeThreshold(
+          (json['overtimeThresholdHours'] as num?)?.toDouble(),
+        ),
         overtimeMultiplier:
             ((json['overtimeMultiplier'] as num?)?.toDouble() ?? 1.5)
                 .clamp(1.0, 5.0)
@@ -564,6 +904,20 @@ class PaymentSettings {
             ((json['nightBonusPercent'] as num?)?.toDouble() ?? 0)
                 .clamp(0.0, 200.0)
                 .toDouble(),
+        customFormula: json['customFormula'] as String?,
+        revenueTiers: RevenueTier.sortTiers(
+          (json['revenueTiers'] as List<dynamic>? ?? const [])
+              .whereType<Map>()
+              .map(
+                (item) =>
+                    RevenueTier.fromJson(Map<String, dynamic>.from(item)),
+              ),
+        ),
+        payoutCycle: PayoutCycle.values.byNameOr(
+          json['payoutCycle'] as String?,
+          PayoutCycle.twiceMonthly,
+        ),
+        shiftWeekendPayout: json['shiftWeekendPayout'] as bool? ?? false,
       );
 }
 
@@ -1054,7 +1408,7 @@ class Expense {
 
   factory Expense.fromJson(Map<String, dynamic> json) => Expense(
     id: json['id'] as String,
-    date: DateTime.parse(json['date'] as String),
+    date: DateTime.tryParse(json['date'] as String? ?? '') ?? DateTime.now(),
     category: ExpenseCategory.values.byNameOr(
       json['category'] as String?,
       ExpenseCategory.other,
@@ -1080,6 +1434,7 @@ class AppState {
     this.workplaces = const [],
     this.goals = const [],
     this.expenses = const [],
+    this.recurringExpenses = const [],
   });
 
   final AppSettings settings;
@@ -1091,6 +1446,7 @@ class AppState {
   final List<Workplace> workplaces;
   final List<FinancialGoal> goals;
   final List<Expense> expenses;
+  final List<RecurringExpenseRule> recurringExpenses;
 
   factory AppState.initial() {
     final now = DateTime.now();
@@ -1128,6 +1484,7 @@ class AppState {
       workplaces: const [],
       goals: const [],
       expenses: const [],
+      recurringExpenses: const [],
     );
   }
 
@@ -1141,6 +1498,7 @@ class AppState {
     List<Workplace>? workplaces,
     List<FinancialGoal>? goals,
     List<Expense>? expenses,
+    List<RecurringExpenseRule>? recurringExpenses,
   }) => AppState(
     settings: settings ?? this.settings,
     schedule: schedule ?? this.schedule,
@@ -1151,10 +1509,11 @@ class AppState {
     workplaces: workplaces ?? this.workplaces,
     goals: goals ?? this.goals,
     expenses: expenses ?? this.expenses,
+    recurringExpenses: recurringExpenses ?? this.recurringExpenses,
   );
 
   Map<String, dynamic> toJson() => {
-    'schemaVersion': 3,
+    'schemaVersion': 4,
     'settings': settings.toJson(),
     'schedule': schedule.toJson(),
     'payment': payment.toJson(),
@@ -1164,13 +1523,15 @@ class AppState {
     'workplaces': workplaces.map((item) => item.toJson()).toList(),
     'goals': goals.map((item) => item.toJson()).toList(),
     'expenses': expenses.map((item) => item.toJson()).toList(),
+    'recurringExpenses':
+        recurringExpenses.map((item) => item.toJson()).toList(),
   };
 
   String toBackupJson() => const JsonEncoder.withIndent('  ').convert(toJson());
 
   factory AppState.fromJson(Map<String, dynamic> json) {
     final version = json['schemaVersion'];
-    if (version != 1 && version != 2 && version != 3) {
+    if (version != 1 && version != 2 && version != 3 && version != 4) {
       throw const FormatException('Unsupported backup version.');
     }
     return AppState(
@@ -1214,6 +1575,14 @@ class AppState {
             (item) => Expense.fromJson(Map<String, dynamic>.from(item as Map)),
           )
           .toList(),
+      recurringExpenses:
+          (json['recurringExpenses'] as List<dynamic>? ?? const [])
+              .map(
+                (item) => RecurringExpenseRule.fromJson(
+                  Map<String, dynamic>.from(item as Map),
+                ),
+              )
+              .toList(),
     );
   }
 }

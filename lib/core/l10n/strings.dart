@@ -73,8 +73,16 @@ class Strings {
   String get salaryDayLabel => isRu ? 'День зарплаты' : 'Salary day';
   String get additional => isRu ? 'Дополнительно' : 'Additional';
   String get customPercentLabel => isRu ? 'Коэффициент дня (%)' : 'Day coefficient (%)';
-  String get customDailyRateLabel => isRu ? 'Ставка за этот день (₽)' : 'Day rate (₽)';
-  String get manualEarningsLabel => isRu ? 'Любая сумма за этот день (₽)' : 'Any amount for this day (₽)';
+  String get customDailyRateLabel => isRu ? 'Ставка за этот день' : 'Day rate';
+  String customDailyRateLabelFor(Currency currency) =>
+      isRu ? 'Ставка за этот день (${currency.symbol})' : 'Day rate (${currency.symbol})';
+  String get manualEarningsLabel =>
+      isRu ? 'Любая сумма за этот день' : 'Any amount for this day';
+  String manualEarningsLabelFor(Currency currency) => isRu
+      ? 'Любая сумма за этот день (${currency.symbol})'
+      : 'Any amount for this day (${currency.symbol})';
+  String amountWithCurrency(String label, Currency currency) =>
+      '$label (${currency.symbol})';
   String get revenueRequiredForPercentNotice => isRu
       ? 'Для коэффициента обязательно укажите выручку'
       : 'Revenue is required for the coefficient';
@@ -137,11 +145,25 @@ class Strings {
   String get salaryModeDaily =>
       isRu ? 'Оклад за смену' : 'Shift flat rate';
   String get salaryModeHourly =>
-      isRu ? 'Почасовая оплата (часы × ₽/ч)' : 'Hourly rate (hours × rate)';
+      isRu ? 'Почасовая оплата (часы × ставка)' : 'Hourly rate (hours × rate)';
+  String salaryModeHourlyFor(Currency currency) => isRu
+      ? 'Почасовая оплата (часы × ${currency.symbol}/ч)'
+      : 'Hourly rate (hours × ${currency.symbol}/h)';
   String get salaryModeCombined =>
       isRu ? 'Оклад + почасовая' : 'Base rate + hourly';
+  String get salaryModeCustomFormula =>
+      isRu ? 'Своя формула' : 'Custom formula';
+  String salaryModeName(SalaryCalculationMode mode) => switch (mode) {
+    SalaryCalculationMode.daily => salaryModeDaily,
+    SalaryCalculationMode.hourly => salaryModeHourly,
+    SalaryCalculationMode.combined => salaryModeCombined,
+    SalaryCalculationMode.customFormula => salaryModeCustomFormula,
+  };
   String get customHourlyRateLabel =>
-      isRu ? 'Своя ставка в час (₽/ч)' : 'Shift hourly rate (₽/h)';
+      isRu ? 'Своя ставка в час' : 'Shift hourly rate';
+  String customHourlyRateLabelFor(Currency currency) => isRu
+      ? 'Своя ставка в час (${currency.symbol}/ч)'
+      : 'Shift hourly rate (${currency.symbol}/h)';
   String get mySchedule => isRu ? 'Мой график' : 'My schedule';
   String get workShiftsKeptSimple =>
       isRu ? 'Смены и график — спокойно и по делу' : 'Work shifts, kept simple';
@@ -289,4 +311,245 @@ class Strings {
   String get wrongPinError => isRu ? 'Неверный PIN-код' : 'Incorrect PIN';
   String get unlockWithBiometrics =>
       isRu ? 'Разблокировать биометрией' : 'Unlock with biometrics';
+
+  // --- Schedule Types ---
+  String scheduleTypeName(ScheduleType type) => switch (type) {
+    ScheduleType.threeThree => '3/3',
+    ScheduleType.twoTwo => '2/2',
+    ScheduleType.fiveTwo => '5/2',
+    ScheduleType.weekdays => isRu ? 'По дням недели' : 'Weekdays',
+    ScheduleType.oneTwo => '1/2',
+    ScheduleType.oneThree => isRu ? '1/3 (сутки)' : '1/3 (24h/72h)',
+    ScheduleType.twoTwoThree => isRu ? '2/2/3 (Панама)' : '2/2/3 (Panama)',
+    ScheduleType.fourTwo => '4/2',
+    ScheduleType.customCycle => isRu ? 'Свой цикл N/M' : 'Custom cycle N/M',
+    ScheduleType.manual => isRu ? 'Плавающий (вручную)' : 'Flexible (manual)',
+  };
+
+  String scheduleTypeDescription(ScheduleType type) => switch (type) {
+    ScheduleType.threeThree => isRu
+        ? '3 рабочих дня через 3 выходных'
+        : '3 days on, 3 days off',
+    ScheduleType.twoTwo => isRu
+        ? '2 рабочих дня через 2 выходных'
+        : '2 days on, 2 days off',
+    ScheduleType.fiveTwo => isRu
+        ? '5 рабочих дней через 2 выходных'
+        : '5 days on, 2 days off',
+    ScheduleType.weekdays => isRu
+        ? 'Фиксированные дни недели'
+        : 'Fixed days of the week',
+    ScheduleType.oneTwo => isRu
+        ? '1 рабочий день через 2 выходных'
+        : '1 day on, 2 days off',
+    ScheduleType.oneThree => isRu
+        ? 'Суточный цикл: 1 через 3'
+        : '1 day on, 3 days off',
+    ScheduleType.twoTwoThree => isRu
+        ? '14-дневный цикл: 2/2/3/2/2/3'
+        : '14-day Panama rotation: 2/2/3/2/2/3',
+    ScheduleType.fourTwo => isRu
+        ? '4 рабочих дня через 2 выходных'
+        : '4 days on, 2 days off',
+    ScheduleType.customCycle => isRu
+        ? 'Произвольное число рабочих и выходных дней'
+        : 'Custom work and rest day count',
+    ScheduleType.manual => isRu
+        ? 'Без авто-графика — смены добавляются вручную'
+        : 'No auto-schedule — shifts added manually',
+  };
+
+  String get customWorkDaysLabel => isRu ? 'Рабочих дней' : 'Work days';
+  String get customRestDaysLabel => isRu ? 'Выходных дней' : 'Rest days';
+  String customCyclePattern(int workDays, int restDays) =>
+      '$workDays/$restDays';
+
+  // --- Payout Cycles & Weekend Shift ---
+  String get payoutCycleLabel =>
+      isRu ? 'Периодичность выплат' : 'Payout cycle';
+  String payoutCycleName(PayoutCycle cycle) => switch (cycle) {
+    PayoutCycle.twiceMonthly => isRu ? '2 раза в месяц' : 'Twice a month',
+    PayoutCycle.daily => isRu ? 'Ежедневно' : 'Daily',
+    PayoutCycle.weekly => isRu ? 'Еженедельно' : 'Weekly',
+    PayoutCycle.biweekly => isRu ? 'Раз в 2 недели' : 'Every 2 weeks',
+    PayoutCycle.monthly => isRu ? '1 раз в месяц' : 'Monthly',
+  };
+  String payoutCycleDescription(PayoutCycle cycle) => switch (cycle) {
+    PayoutCycle.twiceMonthly => isRu
+        ? 'Аванс и зарплата по выбранным числам месяца'
+        : 'Advance and salary on selected days of month',
+    PayoutCycle.daily => isRu
+        ? 'Расчёт по итогам каждой отработанной смены'
+        : 'Settlement after each worked shift',
+    PayoutCycle.weekly => isRu
+        ? 'Выплата каждую неделю в выбранный день'
+        : 'Payout every week on selected weekday',
+    PayoutCycle.biweekly => isRu
+        ? 'Выплата каждые 14 дней от даты отсчёта'
+        : 'Payout every 14 days from anchor date',
+    PayoutCycle.monthly => isRu
+        ? 'Единая выплата раз в месяц без аванса'
+        : 'Single monthly payout without advance',
+  };
+  String get shiftWeekendPayoutLabel => isRu
+      ? 'Переносить с выходных на пятницу'
+      : 'Shift weekend payouts to Friday';
+  String get shiftWeekendPayoutSubtitle => isRu
+      ? 'Если дата выплаты выпадает на субботу или воскресенье'
+      : 'When a scheduled payout falls on Saturday or Sunday';
+  String get payoutWeekdayLabel =>
+      isRu ? 'День недели выплаты' : 'Payout weekday';
+
+  // --- Formula Builder ---
+  String get formulaBuilderTitle =>
+      isRu ? 'Конструктор формулы' : 'Formula builder';
+  String get formulaExpressionLabel =>
+      isRu ? 'Формула расчёта смены' : 'Shift pay formula';
+  String get formulaExpressionHint => isRu
+      ? 'Напр.: daily + if(rev > 30000, rev * 0.08, rev * 0.05)'
+      : 'E.g.: daily + if(rev > 30000, rev * 0.08, rev * 0.05)';
+  String get formulaPresetsLabel =>
+      isRu ? 'Готовые шаблоны' : 'Formula presets';
+  String get formulaVariablesLabel => isRu ? 'Переменные' : 'Variables';
+  String get formulaFunctionsLabel => isRu ? 'Функции' : 'Functions';
+  String get formulaLivePreviewLabel =>
+      isRu ? 'Предпросмотр расчёта' : 'Live preview';
+  String get formulaValidStatus =>
+      isRu ? 'Формула корректна' : 'Formula is valid';
+  String get formulaErrorPrefix =>
+      isRu ? 'Ошибка в формуле' : 'Formula error';
+  String formulaVariableDescription(String variable) => switch (variable) {
+    'daily' => isRu ? 'Ставка за смену' : 'Daily rate',
+    'hourly' => isRu ? 'Ставка в час' : 'Hourly rate',
+    'hours' => isRu ? 'Отработанные часы' : 'Hours worked',
+    'rev' => isRu ? 'Выручка смены' : 'Shift revenue',
+    'revPercent' => isRu ? 'Процент от выручки' : 'Revenue percent',
+    'tips' => isRu ? 'Чаевые' : 'Tips',
+    'bonus' => isRu ? 'Премия' : 'Bonus',
+    'penalty' => isRu ? 'Штраф / удержание' : 'Penalty / deduction',
+    'mult' => isRu ? 'Коэффициент ставки' : 'Rate multiplier',
+    'tax' => isRu ? 'Ставка налога (%)' : 'Tax rate (%)',
+    'isHoliday' => isRu ? 'Праздничный день (1/0)' : 'Holiday flag (1/0)',
+    'isNight' => isRu ? 'Ночная смена (1/0)' : 'Night shift flag (1/0)',
+    'shifts' => isRu ? 'Число смен' : 'Shift count',
+    _ => variable,
+  };
+
+  // --- Launcher Icons & Widget Style Sync ---
+  String get launcherIconTitle => isRu ? 'Иконка приложения' : 'App icon';
+  String get launcherIconSubtitle => isRu
+      ? 'Выберите стиль значка на рабочем столе'
+      : 'Choose the home screen icon style';
+  String launcherIconName(LauncherIconStyle icon) => switch (icon) {
+    LauncherIconStyle.swiss => isRu ? 'Швейцарская' : 'Swiss',
+    LauncherIconStyle.swissPaper => isRu ? 'Швейцарская бумага' : 'Swiss Paper',
+    LauncherIconStyle.liquidGlass => isRu ? 'Жидкое стекло' : 'Liquid Glass',
+    LauncherIconStyle.braun => 'Braun',
+    LauncherIconStyle.neobrutal => isRu ? 'Необрутализм' : 'Neobrutal',
+    LauncherIconStyle.clay => isRu ? 'Клейморфизм' : 'Clay',
+  };
+  String launcherIconDescription(LauncherIconStyle icon) => switch (icon) {
+    LauncherIconStyle.swiss => isRu
+        ? 'Тёмный фон, контрастная типографика'
+        : 'Dark slate base with crisp typography',
+    LauncherIconStyle.swissPaper => isRu
+        ? 'Светлая бумага и строгая геометрия'
+        : 'Light paper surface with geometric mark',
+    LauncherIconStyle.liquidGlass => isRu
+        ? 'Прозрачное стекло и мягкий блик'
+        : 'Translucent glass and specular glow',
+    LauncherIconStyle.braun => isRu
+        ? 'Индустриальный минимализм с оранжевым акцентом'
+        : 'Industrial minimalism with orange accent',
+    LauncherIconStyle.neobrutal => isRu
+        ? 'Смелый контур и кислотный акцент'
+        : 'Bold ink border and vivid accent',
+    LauncherIconStyle.clay => isRu
+        ? 'Мягкий объём и пастельная глубина'
+        : 'Soft matte volume and pastel depth',
+  };
+
+  String get widgetStyleTitle => isRu ? 'Стиль виджета' : 'Widget style';
+  String get widgetDarkFollowAppLabel => isRu
+      ? 'Тёмная тема виджета как в приложении'
+      : 'Widget dark mode follows app';
+  String widgetStyleSyncName(WidgetStyleSync style) => switch (style) {
+    WidgetStyleSync.followApp => isRu ? 'Как в приложении' : 'Follow app style',
+    WidgetStyleSync.swiss => isRu ? 'Швейцарский' : 'Swiss',
+    WidgetStyleSync.liquidGlass => isRu ? 'Жидкое стекло' : 'Liquid Glass',
+    WidgetStyleSync.skeuomorphism => isRu ? 'Скевоморфизм' : 'Skeuomorphism',
+    WidgetStyleSync.neumorphism => isRu ? 'Неоморфизм' : 'Neumorphism',
+    WidgetStyleSync.neobrutalism => isRu ? 'Необрутализм' : 'Neobrutalism',
+    WidgetStyleSync.claymorphism => isRu ? 'Клейморфизм' : 'Claymorphism',
+  };
+
+  // --- What-If Simulator ---
+  String get moduleSimulator =>
+      isRu ? 'Симулятор смен' : 'What-If Simulator';
+  String get simulatorTitle => isRu ? 'Симулятор смен' : 'What-If Simulator';
+  String get simulatorSubtitle => isRu
+      ? 'Выберите желаемые дни и сравните расчёт «Было / Станет»'
+      : 'Pick desired days and compare Before / After payout impact';
+  String get simulatorDesiredDays => isRu ? 'Желаемые дни' : 'Desired days';
+  String get simulatorBeforeLabel => isRu ? 'Было' : 'Before';
+  String get simulatorAfterLabel => isRu ? 'Станет' : 'After';
+  String get simulatorDeltaLabel => isRu ? 'Разница' : 'Delta';
+  String get simulatorApplyShifts =>
+      isRu ? 'Применить в график' : 'Commit to schedule';
+  String get simulatorClear => isRu ? 'Сбросить' : 'Reset';
+  String get simulatorExpectedRevenue =>
+      isRu ? 'Ожидаемая выручка за смену' : 'Expected shift revenue';
+  String simulatorExpectedRevenueFor(Currency currency) => isRu
+      ? 'Ожидаемая выручка за смену (${currency.symbol})'
+      : 'Expected shift revenue (${currency.symbol})';
+
+  // --- Live Shift Timer ---
+  String get moduleTimer => isRu ? 'Таймер смены' : 'Live shift timer';
+  String get startShift => isRu ? 'Начать смену' : 'Start shift';
+  String get pauseShift => isRu ? 'Пауза' : 'Pause';
+  String get resumeShift => isRu ? 'Продолжить' : 'Resume';
+  String get finishShift => isRu ? 'Завершить смену' : 'Complete shift';
+  String get timerRunningLabel => isRu ? 'Смена идёт' : 'Shift in progress';
+  String get timerPausedLabel => isRu ? 'На паузе' : 'Paused';
+  String get timerDiscardLabel => isRu ? 'Сбросить таймер' : 'Discard timer';
+
+  // --- Recurring Expenses ---
+  String get moduleRecurringExpenses =>
+      isRu ? 'Регулярные расходы' : 'Recurring expenses';
+  String get recurringExpensesTitle =>
+      isRu ? 'Регулярные расходы' : 'Recurring expenses';
+  String get addRecurringExpense => isRu ? 'Добавить правило' : 'Add rule';
+  String get recurringFrequencyPerShift =>
+      isRu ? 'За каждую смену' : 'Per shift';
+  String get recurringFrequencyMonthly => isRu ? 'Раз в месяц' : 'Monthly';
+  String recurringFrequencyName(RecurringExpenseFrequency frequency) =>
+      switch (frequency) {
+        RecurringExpenseFrequency.perShift => recurringFrequencyPerShift,
+        RecurringExpenseFrequency.monthly => recurringFrequencyMonthly,
+      };
+  String get recurringDayOfMonthLabel => isRu ? 'День месяца' : 'Day of month';
+  String get recurringRuleTitleLabel =>
+      isRu ? 'Название расхода' : 'Expense title';
+  String get recurringApplyNow =>
+      isRu ? 'Начислить за месяц' : 'Apply for month';
+
+  // --- Bulk Calendar Edit & Split Shifts ---
+  String get bulkSelectMode => isRu ? 'Массовый выбор' : 'Multi-select';
+  String bulkSelectedCount(int count) =>
+      isRu ? 'Выбрано дней: $count' : 'Selected days: $count';
+  String get bulkApplyAction => isRu ? 'Применить ко всем' : 'Apply to selected';
+  String get bulkClearSelection => isRu ? 'Снять выделение' : 'Clear selection';
+  String get splitShiftsDayTitle =>
+      isRu ? 'Смены за день' : 'Shifts for this day';
+  String get addAnotherShift =>
+      isRu ? 'Добавить ещё смену' : 'Add another shift';
+  String shiftsCountBadge(int count) =>
+      isRu ? '$count см.' : '${count}x';
+
+  // --- Revenue Tiers ---
+  String get revenueTiersTitle => isRu ? 'Пороги выручки' : 'Revenue tiers';
+  String get addRevenueTier => isRu ? 'Добавить порог' : 'Add tier';
+  String nextTierProgressText(double percent, String remaining) => isRu
+      ? 'До ${percent.toStringAsFixed(1)}% осталось $remaining'
+      : '$remaining left to ${percent.toStringAsFixed(1)}%';
 }

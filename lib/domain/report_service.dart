@@ -69,8 +69,8 @@ class ReportService {
     final payouts = _monthPayouts(state, targetMonth, workplaceId: workplaceId);
     final payment = finance.paymentForWorkplace(state, workplaceId);
 
-    final grossMinor = shifts.fold<int>(0, (s, e) => s + e.earningsMinor);
-    final tax = finance.calculateTax(grossMinor, payment);
+    final rawEarningsMinor = shifts.fold<int>(0, (s, e) => s + e.earningsMinor);
+    final tax = finance.calculateTax(rawEarningsMinor, payment);
     final totalHours = shifts
         .where((s) => s.kind.isWorking)
         .fold<double>(0, (s, e) => s + e.durationHours);
@@ -88,15 +88,19 @@ class ReportService {
         ? 0
         : (tax.netMinor - expensesMinor);
 
-    // Расчётный аванс за этот месяц
-    final estimatedAdvanceGross = _estimateAdvanceForMonth(
+    // Расчётный аванс за этот месяц: при pricesAreNet == true ставки смен уже
+    // указаны чистыми (tax.netMinor), поэтому не накручиваем их налогом.
+    final advanceBaseMinor = payment.pricesAreNet
+        ? tax.netMinor
+        : tax.grossMinor;
+    final estimatedAdvanceBase = _estimateAdvanceForMonth(
       shifts,
       payment,
-      grossMinor,
+      advanceBaseMinor,
     );
     final estimatedAdvanceMinor = payment.pricesAreNet
-        ? estimatedAdvanceGross
-        : finance.calculateTax(estimatedAdvanceGross, payment).netMinor;
+        ? estimatedAdvanceBase
+        : finance.calculateTax(estimatedAdvanceBase, payment).netMinor;
 
     final advancePaidMinor = payouts
         .where((p) => p.kind == PayoutKind.advance)
@@ -152,11 +156,11 @@ class ReportService {
   int _estimateAdvanceForMonth(
     List<Shift> shifts,
     PaymentSettings payment,
-    int grossMinor,
+    int periodEarningsMinor,
   ) {
     switch (payment.advanceMode) {
       case AdvanceCalculationMode.percent:
-        return (grossMinor * (payment.advancePercent / 100.0)).round();
+        return (periodEarningsMinor * (payment.advancePercent / 100.0)).round();
       case AdvanceCalculationMode.shiftsWorked:
       case AdvanceCalculationMode.hourly:
         return shifts
@@ -407,6 +411,47 @@ class ReportService {
               ),
             ],
           ),
+          if (summary.expensesMinor > 0) ...[
+            pw.SizedBox(height: 8),
+            pw.Table(
+              border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.6),
+              children: [
+                pw.TableRow(
+                  decoration: const pw.BoxDecoration(color: PdfColors.grey100),
+                  children: [
+                    _pdfCell(t('На руки', 'Net'), bold: true),
+                    _pdfCell(t('Рабочие расходы', 'Work expenses'), bold: true),
+                    _pdfCell(
+                      t('Чистыми после расходов', 'Net after expenses'),
+                      bold: true,
+                    ),
+                  ],
+                ),
+                pw.TableRow(
+                  children: [
+                    _pdfCell(
+                      _moneyPdf(summary.netMinor, hasUnicode, summary.currency),
+                    ),
+                    _pdfCell(
+                      _moneyPdf(
+                        summary.expensesMinor,
+                        hasUnicode,
+                        summary.currency,
+                      ),
+                    ),
+                    _pdfCell(
+                      _moneyPdf(
+                        summary.netAfterExpensesMinor,
+                        hasUnicode,
+                        summary.currency,
+                      ),
+                      bold: true,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ],
           pw.SizedBox(height: 12),
           pw.Text(
             t('Аванс и Зарплата', 'Advance & Salary'),
@@ -655,7 +700,8 @@ class ReportService {
       'н': 'n', 'о': 'o', 'п': 'p', 'р': 'r', 'с': 's', 'т': 't', 'у': 'u',
       'ф': 'f', 'х': 'kh', 'ц': 'ts', 'ч': 'ch', 'ш': 'sh', 'щ': 'sch',
       'ъ': '', 'ы': 'y', 'ь': '', 'э': 'e', 'ю': 'yu', 'я': 'ya',
-      '₽': 'RUB', '•': '-',
+      '₽': 'RUB', '₸': 'KZT', '₴': 'UAH', '€': 'EUR',
+      '•': '-', '—': '-', '–': '-',
     };
     final out = StringBuffer();
     for (final rune in input.runes) {

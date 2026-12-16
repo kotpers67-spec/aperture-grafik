@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Aperture Grafik</string>
+
+    <!-- App Shortcuts -->
+    <string name="shortcut_shift_short">+ Смена</string>
+    <string name="shortcut_shift_long">Добавить смену</string>
+    <string name="shortcut_payout_short">+ Выплата</string>
+    <string name="shortcut_payout_long">Записать выплату</string>
+    <string name="shortcut_expense_short">+ Расход</string>
+    <string name="shortcut_expense_long">Добавить расход</string>
+
+    <!-- Home Widgets -->
+    <string name="widget_shift_label">Смена (2×1)</string>
+    <string name="widget_shift_description">Компактная карточка ближайшей смены и места работы</string>
+    <string name="widget_payout_label">Смены и выплаты (4×2)</string>
+    <string name="widget_payout_description">Ближайшая смена, заработок за месяц и следующая выплата</string>
+    <string name="widget_calendar_label">Неделя и цель (4×3)</string>
+    <string name="widget_calendar_description">Лента на 7 дней, ближайшая смена и прогресс к цели</string>
+    <string name="widget_stats_label">Статистика (2×2)</string>
+    <string name="widget_stats_description">Заработок за месяц, отработанные часы и темп к цели</string>
+</resources>

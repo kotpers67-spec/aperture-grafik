@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -18,6 +19,7 @@ import '../core/formatting/currency_formatter.dart';
 import '../core/l10n/strings.dart';
 import '../core/motion/tactile_physics.dart';
 import '../core/notifications/notification_service.dart';
+import '../core/platform/launcher_icon_bridge.dart';
 import '../core/security/app_lock_service.dart';
 import '../core/theme/app_theme.dart';
 import '../core/theme/style_spec.dart';
@@ -27,12 +29,17 @@ import '../domain/revenue_recommendation_service.dart';
 import '../domain/schedule_service.dart';
 import '../domain/update_backup_service.dart';
 import '../domain/update_service.dart';
+import '../shared/widgets/craft_selectors.dart';
 import '../shared/widgets/craft_surface.dart';
 import 'features/calendar/schedule_share_sheet.dart';
 import 'features/expenses/expenses_sheet.dart';
 import 'features/goals/goals_page.dart';
+import 'features/profile/launcher_and_widgets_section.dart';
 import 'features/reports/reports_sheet.dart';
 import 'features/security/app_lock_screen.dart';
+import 'features/settings/formula_builder_sheet.dart';
+import 'features/shifts/live_shift_timer_card.dart';
+import 'features/simulator/what_if_simulator_sheet.dart';
 import 'features/workplaces/workplaces_sheet.dart';
 
 String _paymentSubtitle(AppState data, Strings strings) {
@@ -49,12 +56,22 @@ String _paymentSubtitle(AppState data, Strings strings) {
       rateStr =
           '${money(data, pay.dailyRateMinor)} + ${money(data, pay.hourlyRateMinor)}${strings.perHour}';
       break;
+    case SalaryCalculationMode.customFormula:
+      rateStr = strings.salaryModeCustomFormula;
+      break;
   }
-  final revStr = pay.trackRevenue ? ' + ${pay.revenuePercent}%' : '';
-  if (strings.isRu) {
-    return '$rateStr$revStr · Аванс: ${pay.advanceDay}-го, ЗП: ${pay.salaryDay}-го';
+  final revStr = pay.trackRevenue
+      ? (pay.revenueTiers.isNotEmpty
+            ? ' + ${strings.revenueTiersTitle}'
+            : ' + ${pay.revenuePercent}%')
+      : '';
+  if (pay.payoutCycle == PayoutCycle.twiceMonthly) {
+    if (strings.isRu) {
+      return '$rateStr$revStr · Аванс: ${pay.advanceDay}-го, ЗП: ${pay.salaryDay}-го';
+    }
+    return '$rateStr$revStr · Adv: day ${pay.advanceDay}, Sal: day ${pay.salaryDay}';
   }
-  return '$rateStr$revStr · Adv: day ${pay.advanceDay}, Sal: day ${pay.salaryDay}';
+  return '$rateStr$revStr · ${strings.payoutCycleName(pay.payoutCycle)}';
 }
 
 class AppShell extends ConsumerStatefulWidget {
@@ -71,11 +88,28 @@ class _AppShellState extends ConsumerState<AppShell>
   final AppLockService _lockService = AppLockService();
   bool _locked = false;
   bool _lockInitialized = false;
+  StreamSubscription<String>? _quickActionSub;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _quickActionSub = LauncherIconBridge.onQuickAction.listen(
+      _handleQuickAction,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final initialAction = await LauncherIconBridge.getInitialQuickAction();
+      if (initialAction != null && mounted) {
+        _handleQuickAction(initialAction);
+      }
+      final nativeIcon = await LauncherIconBridge.getActiveIcon();
+      final data = ref.read(appControllerProvider).asData?.value;
+      if (nativeIcon != null &&
+          data != null &&
+          data.settings.launcherIcon != nativeIcon) {
+        await ref.read(appControllerProvider.notifier).setLauncherIcon(nativeIcon);
+      }
+    });
     if (!_hasCheckedUpdatesOnStartup) {
       _hasCheckedUpdatesOnStartup = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -84,8 +118,33 @@ class _AppShellState extends ConsumerState<AppShell>
     }
   }
 
+  void _handleQuickAction(String action) {
+    if (!mounted || _locked) return;
+    final data = ref.read(appControllerProvider).asData?.value;
+    if (data == null) return;
+    switch (action) {
+      case 'add_shift':
+        showShiftEditor(
+          context,
+          data: data,
+          date: DateTime.now(),
+          kind: ShiftKind.extra,
+        );
+        break;
+      case 'add_payout':
+        showPayoutEditor(context, data: data);
+        break;
+      case 'add_expense':
+        if (data.settings.featureModules.expensesEnabled) {
+          showExpensesSheet(context, ref);
+        }
+        break;
+    }
+  }
+
   @override
   void dispose() {
+    _quickActionSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -553,23 +612,17 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             ),
           ),
         if (_type == ScheduleType.weekdays)
-          Wrap(
-            spacing: 6,
-            children: List.generate(7, (index) {
-              final weekday = index + 1;
-              final labels = isRu
-                  ? ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
-                  : ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
-              return FilterChip(
-                label: Text(labels[index]),
-                selected: _weekdays.contains(weekday),
-                onSelected: (value) => setState(
-                  () => value
-                      ? _weekdays.add(weekday)
-                      : _weekdays.remove(weekday),
-                ),
-              );
-            }),
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: CraftDayMatrixSelector(
+              selectedWeekdays: _weekdays,
+              onChanged: (next) => setState(() {
+                _weekdays
+                  ..clear()
+                  ..addAll(next);
+              }),
+              isRussian: isRu,
+            ),
           ),
       ],
     ),
@@ -580,7 +633,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           controller: _rate,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           decoration: InputDecoration(
-            labelText: isRu ? 'Дневная ставка, ₽' : 'Daily rate, ₽',
+            labelText: isRu
+                ? 'Дневная ставка (${Currency.rub.symbol})'
+                : 'Daily rate (${Currency.rub.symbol})',
           ),
         ),
         const SizedBox(height: 16),
@@ -703,9 +758,10 @@ class HomePage extends ConsumerWidget {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final planned = schedule.isWorkDay(activeSchedule, today);
-    final existing = scopedShifts
+    final todayShifts = scopedShifts
         .where((shift) => _sameDay(shift.date, today))
-        .firstOrNull;
+        .toList();
+    final existing = todayShifts.firstOrNull;
     final starts = schedule.startAt(activeSchedule, today);
     final ends = schedule.endAt(activeSchedule, today);
     final recommendation = const RevenueRecommendationService().recommend(
@@ -815,6 +871,40 @@ class HomePage extends ConsumerWidget {
               onAddPayout: () => showPayoutEditor(context, data: data),
             ),
           ),
+          if (modules.timerEnabled) ...[
+            const SizedBox(height: 14),
+            StaggeredEntrance(
+              index: 4,
+              child: LiveShiftTimerCard(
+                data: data,
+                payment: activePayment,
+                onFinishTimer: (start, end, breakMins) async {
+                  await showShiftEditor(
+                    context,
+                    data: data,
+                    date: DateTime(start.year, start.month, start.day),
+                    kind: planned ? ShiftKind.scheduled : ShiftKind.extra,
+                    initialStart: start,
+                    initialEnd: end,
+                    initialBreakMinutes: breakMins,
+                    onSaved: () => ref
+                        .read(appControllerProvider.notifier)
+                        .stopAndClearShiftTimer(),
+                  );
+                },
+              ),
+            ),
+          ],
+          if (modules.simulatorEnabled) ...[
+            const SizedBox(height: 10),
+            CraftButton(
+              secondary: true,
+              expand: true,
+              icon: Icons.science_outlined,
+              label: strings.simulatorTitle,
+              onPressed: () => showWhatIfSimulatorSheet(context, ref),
+            ),
+          ],
           if (modules.goalsEnabled) ...[
             const SizedBox(height: 18),
             StaggeredEntrance(
@@ -899,13 +989,18 @@ class HomePage extends ConsumerWidget {
                     date: completionDate,
                     kind: ShiftKind.scheduled,
                   )
-                : existing != null
-                ? _SummaryCard(
+                : todayShifts.isNotEmpty
+                ? Column(
                     key: ValueKey(
-                      'summary-${existing.id}-${existing.updatedAt}',
+                      'summary-${todayShifts.map((s) => '${s.id}-${s.updatedAt}').join("_")}',
                     ),
-                    shift: existing,
-                    data: data,
+                    children: [
+                      for (final shiftItem in todayShifts) ...[
+                        _SummaryCard(shift: shiftItem, data: data),
+                        if (shiftItem != todayShifts.last)
+                          const SizedBox(height: 8),
+                      ],
+                    ],
                   )
                 : CraftButton(
                     key: const ValueKey('add-shift-action'),
@@ -966,7 +1061,222 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
   late DateTime month = DateTime(DateTime.now().year, DateTime.now().month);
   int _monthDirection = 1;
   String _searchQuery = '';
-  ShiftKind? _filterKind;
+  Set<ShiftKind> _filterKinds = <ShiftKind>{};
+  bool _bulkMode = false;
+  final Set<DateTime> _selectedBulkDays = <DateTime>{};
+
+  Future<void> _openDayActions(
+    BuildContext context,
+    AppState data,
+    DateTime date,
+    bool planned,
+    List<Shift> dayShifts,
+  ) async {
+    if (dayShifts.isEmpty) {
+      await showShiftEditor(
+        context,
+        data: data,
+        date: date,
+        kind: planned ? ShiftKind.scheduled : ShiftKind.extra,
+      );
+      return;
+    }
+    if (dayShifts.length == 1) {
+      final strings = Strings(data.settings.language);
+      final single = dayShifts.first;
+      await showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        builder: (ctx) => Container(
+          decoration: BoxDecoration(
+            color: StyleSpec.of(ctx).surfaceOverlay,
+            borderRadius: BorderRadius.vertical(
+              top: Radius.circular(StyleSpec.of(ctx).outerRadius),
+            ),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: EdgeInsets.all(StyleSpec.of(ctx).cardPadding),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    DateFormat.yMMMMd(
+                      strings.isRu ? 'ru_RU' : 'en_US',
+                    ).format(date),
+                    style: Theme.of(ctx).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 12),
+                  _HistoryRow(
+                    shift: single,
+                    data: data,
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      showShiftEditor(
+                        context,
+                        data: data,
+                        date: date,
+                        kind: single.kind,
+                        existing: single,
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  CraftButton(
+                    secondary: true,
+                    expand: true,
+                    icon: Icons.add_rounded,
+                    label: strings.addAnotherShift,
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      showShiftEditor(
+                        context,
+                        data: data,
+                        date: date,
+                        kind: ShiftKind.extra,
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    final strings = Strings(data.settings.language);
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: BoxDecoration(
+          color: StyleSpec.of(ctx).surfaceOverlay,
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(StyleSpec.of(ctx).outerRadius),
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: EdgeInsets.all(StyleSpec.of(ctx).cardPadding),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '${strings.splitShiftsDayTitle} · ${DateFormat.MMMd(strings.isRu ? 'ru_RU' : 'en_US').format(date)}',
+                  style: Theme.of(ctx).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 12),
+                for (final s in dayShifts) ...[
+                  _HistoryRow(
+                    shift: s,
+                    data: data,
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      showShiftEditor(
+                        context,
+                        data: data,
+                        date: date,
+                        kind: s.kind,
+                        existing: s,
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                CraftButton(
+                  secondary: true,
+                  expand: true,
+                  icon: Icons.add_rounded,
+                  label: strings.addAnotherShift,
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    showShiftEditor(
+                      context,
+                      data: data,
+                      date: date,
+                      kind: ShiftKind.extra,
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _applyBulkKind(AppState data, Schedule activeSchedule) async {
+    if (_selectedBulkDays.isEmpty) return;
+    final strings = Strings(data.settings.language);
+    final selectedKind = await showCraftSelectorSheet<ShiftKind>(
+      context: context,
+      title: strings.bulkApplyAction,
+      subtitle: strings.bulkSelectedCount(_selectedBulkDays.length),
+      items: [
+        for (final k in ShiftKind.values)
+          CraftOptionItem<ShiftKind>(
+            value: k,
+            title: strings.shiftKindName(k),
+            icon: k.isWorking ? Icons.work_outline_rounded : Icons.event_busy_outlined,
+          ),
+      ],
+    );
+    if (selectedKind == null) return;
+    final now = DateTime.now();
+    const scheduleService = ScheduleService();
+    const finance = FinanceService();
+    final payment = finance.paymentForWorkplace(
+      data,
+      data.settings.featureModules.multiWorkplaceEnabled
+          ? data.settings.activeWorkplaceId
+          : null,
+    );
+    final batch = <Shift>[];
+    for (final day in _selectedBulkDays) {
+      final start = scheduleService.startAt(activeSchedule, day);
+      final end = scheduleService.endAt(activeSchedule, day);
+      final hrs = selectedKind.isWorking
+          ? (end.difference(start).inMinutes / 60.0).clamp(0.0, 24.0)
+          : 0.0;
+      final earn = finance.earnings(
+        revenueMinor: 0,
+        payment: payment,
+        kind: selectedKind,
+        workedHours: hrs,
+      );
+      batch.add(
+        Shift(
+          id: 'bulk-${day.year}-${day.month}-${day.day}-${now.microsecondsSinceEpoch}',
+          date: day,
+          kind: selectedKind,
+          actualStart: start,
+          actualEnd: end,
+          colleagueIds: const [],
+          revenueMinor: 0,
+          earningsMinor: earn,
+          comment: '',
+          workplaceId: data.settings.featureModules.multiWorkplaceEnabled
+              ? data.settings.activeWorkplaceId
+              : null,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+    }
+    await ref.read(appControllerProvider.notifier).bulkSaveShifts(batch);
+    if (mounted) {
+      setState(() {
+        _bulkMode = false;
+        _selectedBulkDays.clear();
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -993,57 +1303,101 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
     final days = List<Widget>.generate(leading + lastDay, (index) {
       if (index < leading) return const SizedBox.shrink();
       final date = DateTime(month.year, month.month, index - leading + 1);
-      final shift = scopedShifts
+      final dayShifts = scopedShifts
           .where((item) => _sameDay(item.date, date))
-          .firstOrNull;
+          .toList();
+      final shift = dayShifts.firstOrNull;
       final planned = schedule.isWorkDay(activeSchedule, date);
       final today = _sameDay(date, DateTime.now());
+      final isBulkSelected = _selectedBulkDays.any((d) => _sameDay(d, date));
       return InkWell(
         borderRadius: BorderRadius.circular(16),
-        onTap: () => showShiftEditor(
-          context,
-          data: data,
-          date: date,
-          kind: planned ? ShiftKind.scheduled : ShiftKind.extra,
-          existing: shift,
-        ),
+        onTap: () {
+          if (_bulkMode) {
+            setState(() {
+              final existingDay = _selectedBulkDays
+                  .where((d) => _sameDay(d, date))
+                  .firstOrNull;
+              if (existingDay != null) {
+                _selectedBulkDays.remove(existingDay);
+              } else {
+                _selectedBulkDays.add(date);
+              }
+            });
+            return;
+          }
+          _openDayActions(context, data, date, planned, dayShifts);
+        },
         child: AnimatedScale(
           duration: animateShifts
               ? const Duration(milliseconds: 260)
               : Duration.zero,
-          scale: shift == null ? 0.94 : 1,
+          scale: shift == null && !isBulkSelected ? 0.94 : 1,
           curve: Curves.easeOutBack,
           child: Center(
-            child: AnimatedContainer(
-              duration: animateShifts
-                  ? const Duration(milliseconds: 280)
-                  : Duration.zero,
-              curve: Curves.easeOutCubic,
-              width: 40,
-              height: 40,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: shift != null
-                    ? Theme.of(context).colorScheme.primaryContainer
-                    : planned
-                    ? Theme.of(context).colorScheme.secondaryContainer
-                    : null,
-                borderRadius: BorderRadius.circular(14),
-                border: today
-                    ? Border.all(
-                        color: Theme.of(context).colorScheme.primary,
-                        width: 2,
-                      )
-                    : null,
-              ),
-              child: Text(
-                '${date.day}',
-                style: TextStyle(
-                  fontWeight: shift != null || today
-                      ? FontWeight.bold
-                      : FontWeight.normal,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                AnimatedContainer(
+                  duration: animateShifts
+                      ? const Duration(milliseconds: 280)
+                      : Duration.zero,
+                  curve: Curves.easeOutCubic,
+                  width: 40,
+                  height: 40,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: isBulkSelected
+                        ? Theme.of(context).colorScheme.primary
+                        : shift != null
+                        ? Theme.of(context).colorScheme.primaryContainer
+                        : planned
+                        ? Theme.of(context).colorScheme.secondaryContainer
+                        : null,
+                    borderRadius: BorderRadius.circular(14),
+                    border: today
+                        ? Border.all(
+                            color: Theme.of(context).colorScheme.primary,
+                            width: 2,
+                          )
+                        : null,
+                  ),
+                  child: Text(
+                    '${date.day}',
+                    style: TextStyle(
+                      color: isBulkSelected
+                          ? Theme.of(context).colorScheme.onPrimary
+                          : null,
+                      fontWeight: shift != null || today || isBulkSelected
+                          ? FontWeight.bold
+                          : FontWeight.normal,
+                    ),
+                  ),
                 ),
-              ),
+                if (dayShifts.length > 1)
+                  Positioned(
+                    right: -2,
+                    top: -2,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.tertiary,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        '×${dayShifts.length}',
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w800,
+                          color: Theme.of(context).colorScheme.onTertiary,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         ),
@@ -1056,7 +1410,10 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                   item.date.month != month.month) {
                 return false;
               }
-              if (_filterKind != null && item.kind != _filterKind) return false;
+              if (_filterKinds.isNotEmpty &&
+                  !_filterKinds.contains(item.kind)) {
+                return false;
+              }
               if (_searchQuery.trim().isNotEmpty) {
                 final q = _searchQuery.trim().toLowerCase();
                 final matchComment = item.comment.toLowerCase().contains(q);
@@ -1070,6 +1427,23 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
     return _PageScaffold(
       title: strings.calendar,
       actions: [
+        IconButton(
+          tooltip: strings.bulkSelectMode,
+          onPressed: () => setState(() {
+            _bulkMode = !_bulkMode;
+            if (!_bulkMode) _selectedBulkDays.clear();
+          }),
+          icon: Icon(
+            _bulkMode ? Icons.checklist_rtl_rounded : Icons.checklist_rounded,
+          ),
+        ),
+        if (modules.simulatorEnabled)
+          IconButton(
+            tooltip: strings.simulatorTitle,
+            onPressed: () =>
+                showWhatIfSimulatorSheet(context, ref, initialMonth: month),
+            icon: const Icon(Icons.science_outlined),
+          ),
         if (modules.scheduleShareEnabled)
           IconButton(
             tooltip: strings.isRu ? 'Поделиться графиком' : 'Share schedule',
@@ -1184,6 +1558,33 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
             ),
           ),
           const SizedBox(height: 14),
+          if (_bulkMode) ...[
+            CraftCard(
+              elevated: true,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      strings.bulkSelectedCount(_selectedBulkDays.length),
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() => _selectedBulkDays.clear()),
+                    child: Text(strings.bulkClearSelection),
+                  ),
+                  const SizedBox(width: 6),
+                  FilledButton(
+                    onPressed: _selectedBulkDays.isEmpty
+                        ? null
+                        : () => _applyBulkKind(data, activeSchedule),
+                    child: Text(strings.bulkApplyAction),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           _CalendarLegend(isRussian: strings.isRu),
           const SizedBox(height: 28),
           Text(
@@ -1192,39 +1593,67 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
           ),
           if (modules.advancedAnalyticsEnabled) ...[
             const SizedBox(height: 10),
-            TextField(
-              onChanged: (v) => setState(() => _searchQuery = v),
-              decoration: InputDecoration(
-                isDense: true,
-                prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                hintText: strings.isRu
-                    ? 'Поиск по числу или комментарию'
-                    : 'Search by day or note',
-              ),
-            ),
-            const SizedBox(height: 8),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  FilterChip(
-                    label: Text(strings.isRu ? 'Все' : 'All'),
-                    selected: _filterKind == null,
-                    onSelected: (_) => setState(() => _filterKind = null),
-                  ),
-                  const SizedBox(width: 6),
-                  for (final k in ShiftKind.values) ...[
-                    FilterChip(
-                      label: Text(strings.shiftKindName(k)),
-                      selected: _filterKind == k,
-                      onSelected: (sel) =>
-                          setState(() => _filterKind = sel ? k : null),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    onChanged: (v) => setState(() => _searchQuery = v),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                      hintText: strings.isRu
+                          ? 'Поиск по числу или комментарию'
+                          : 'Search by day or note',
                     ),
-                    const SizedBox(width: 6),
-                  ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                CraftButton(
+                  secondary: _filterKinds.isEmpty,
+                  icon: Icons.filter_list_rounded,
+                  label: _filterKinds.isEmpty
+                      ? (strings.isRu ? 'Фильтр' : 'Filter')
+                      : '${_filterKinds.length}',
+                  onPressed: () async {
+                    final selected =
+                        await showCraftMultiSelectorSheet<ShiftKind>(
+                          context: context,
+                          title: strings.isRu ? 'Типы смен' : 'Shift kinds',
+                          items: [
+                            for (final k in ShiftKind.values)
+                              CraftOptionItem<ShiftKind>(
+                                value: k,
+                                title: strings.shiftKindName(k),
+                                icon: k.isWorking
+                                    ? Icons.work_outline_rounded
+                                    : Icons.event_busy_outlined,
+                              ),
+                          ],
+                          initialSelected: _filterKinds,
+                          applyLabel: strings.isRu ? 'Применить' : 'Apply',
+                          clearLabel: strings.bulkClearSelection,
+                        );
+                    if (selected != null) {
+                      setState(() => _filterKinds = selected);
+                    }
+                  },
+                ),
+              ],
+            ),
+            if (_filterKinds.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final k in _filterKinds)
+                    InputChip(
+                      label: Text(strings.shiftKindName(k)),
+                      onDeleted: () => setState(() => _filterKinds.remove(k)),
+                    ),
                 ],
               ),
-            ),
+            ],
           ],
           const SizedBox(height: 10),
           if (history.isEmpty)
@@ -1557,14 +1986,20 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
             const SizedBox(height: 16),
             Builder(
               builder: (context) {
-                final monthExpenses = finance.totalExpensesMinor(
-                  data,
-                  monthStart,
-                  workplaceId: activeWorkplaceId,
-                );
-                final netAfterExpenses = (taxBreakdown.netMinor - monthExpenses) < 0
+                final fromDay = DateTime(from.year, from.month, from.day);
+                final periodExpenses = data.expenses
+                    .where((e) {
+                      if (activeWorkplaceId != null &&
+                          e.workplaceId != activeWorkplaceId) {
+                        return false;
+                      }
+                      return !e.date.isBefore(fromDay);
+                    })
+                    .fold<int>(0, (sum, e) => sum + e.amountMinor);
+                final netAfterExpenses =
+                    (taxBreakdown.netMinor - periodExpenses) < 0
                     ? 0
-                    : (taxBreakdown.netMinor - monthExpenses);
+                    : (taxBreakdown.netMinor - periodExpenses);
                 return CraftCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1596,8 +2031,10 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                       ),
                       const SizedBox(height: 8),
                       _SummaryLine(
-                        label: strings.isRu ? 'Расходы за месяц' : 'Month expenses',
-                        value: money(data, monthExpenses),
+                        label: strings.isRu
+                            ? 'Расходы за период'
+                            : 'Period expenses',
+                        value: money(data, periodExpenses),
                         hidden: data.settings.privacyHidden,
                       ),
                       const SizedBox(height: 6),
@@ -1901,14 +2338,52 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                 ? 'Дни недели, коллеги и фильтр смен'
                 : 'Weekdays, colleagues & shift search',
           ),
+          _SettingsSwitch(
+            value: modules.simulatorEnabled,
+            onChanged: (value) => controller.updateFeatureModules(
+              modules.copyWith(simulatorEnabled: value),
+            ),
+            icon: Icons.science_outlined,
+            title: strings.moduleSimulator,
+            subtitle: strings.simulatorSubtitle,
+          ),
+          _SettingsSwitch(
+            value: modules.timerEnabled,
+            onChanged: (value) => controller.updateFeatureModules(
+              modules.copyWith(timerEnabled: value),
+            ),
+            icon: Icons.timer_outlined,
+            title: strings.moduleTimer,
+            subtitle: strings.isRu
+                ? 'Таймер смены с паузами и живым заработком'
+                : 'Live shift timer with breaks and earnings',
+          ),
+          _SettingsSwitch(
+            value: modules.recurringExpensesEnabled,
+            onChanged: (value) => controller.updateFeatureModules(
+              modules.copyWith(recurringExpensesEnabled: value),
+            ),
+            icon: Icons.autorenew_rounded,
+            title: strings.moduleRecurringExpenses,
+            subtitle: strings.isRu
+                ? 'Авто-расходы за смену и раз в месяц'
+                : 'Auto-expenses per shift or monthly',
+          ),
           if (modules.expensesEnabled)
             _SettingsTile(
               icon: Icons.receipt_long_outlined,
               title: strings.isRu ? 'Рабочие расходы' : 'Work expenses',
               subtitle: strings.isRu
-                  ? 'Добавить или посмотреть расходы'
-                  : 'Add or review work expenses',
+                  ? 'Добавить, изменить или настроить авто-расходы'
+                  : 'Add, edit or configure auto-expenses',
               onTap: () => showExpensesSheet(context, ref),
+            ),
+          if (modules.simulatorEnabled)
+            _SettingsTile(
+              icon: Icons.science_outlined,
+              title: strings.simulatorTitle,
+              subtitle: strings.simulatorSubtitle,
+              onTap: () => showWhatIfSimulatorSheet(context, ref),
             ),
           if (modules.homeWidgetEnabled)
             _SettingsTile(
@@ -1972,6 +2447,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
               );
             },
           ),
+          const SizedBox(height: 18),
+          LauncherAndWidgetsSection(data: data),
           const SizedBox(height: 12),
           _SettingsSwitch(
             value: data.settings.shiftAnimationsEnabled,
@@ -2026,8 +2503,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
               icon: Icons.visibility_off_outlined,
               title: strings.privacyHiddenLabel,
               subtitle: strings.isRu
-                  ? 'Маскирует суммы на экранах как •••• ₽'
-                  : 'Masks amounts on screens as •••• ₽',
+                  ? 'Маскирует суммы на экранах как •••• ${data.settings.currency.symbol}'
+                  : 'Masks amounts on screens as •••• ${data.settings.currency.symbol}',
             ),
             _SettingsSwitch(
               value: data.settings.appLockEnabled,
@@ -2115,6 +2592,25 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             title: strings.isRu ? 'Ставка и выплаты' : 'Pay and payouts',
             subtitle: _paymentSubtitle(data, strings),
             onTap: () => _editPayment(context, data, controller),
+          ),
+          _SettingsTile(
+            icon: Icons.functions_rounded,
+            title: strings.formulaBuilderTitle,
+            subtitle: data.payment.salaryMode == SalaryCalculationMode.customFormula
+                ? (data.payment.customFormula ?? strings.salaryModeCustomFormula)
+                : strings.salaryModeName(data.payment.salaryMode),
+            onTap: () async {
+              final updated = await showFormulaBuilderSheet(
+                context,
+                initialPayment: data.payment,
+                currency: data.settings.currency,
+                isRussian: strings.isRu,
+                privacyHidden: data.settings.privacyHidden,
+              );
+              if (updated != null) {
+                await controller.updatePayment(updated);
+              }
+            },
           ),
           _SettingsTile(
             icon: Icons.people_outline,
@@ -2817,7 +3313,7 @@ class _PayoutEditorState extends ConsumerState<_PayoutEditor> {
               decoration: InputDecoration(
                 labelText: strings.payoutAmount,
                 prefixIcon: const Icon(Icons.payments_outlined),
-                suffixText: '₽',
+                suffixText: widget.data.settings.currency.symbol,
               ),
             ),
             const SizedBox(height: 16),
@@ -3164,7 +3660,7 @@ class PayoutSummaryCard extends StatelessWidget {
                           children: [
                             Text(
                               hidden
-                                  ? '+ •••• ₽ $unrecordedKindLabel'
+                                  ? '+ •••• ${data.settings.currency.symbol} $unrecordedKindLabel'
                                   : '+ ${money(data, status.unrecordedPayoutAmountMinor)} $unrecordedKindLabel',
                               style: Theme.of(context).textTheme.bodySmall
                                   ?.copyWith(
@@ -3232,7 +3728,7 @@ class PayoutSummaryCard extends StatelessWidget {
             if (status.lastPayout != null) ...[
               const SizedBox(height: 12),
               Text(
-                '${strings.isRu ? "Последняя выплата:" : "Last payout:"} ${status.lastPayout!.kind == PayoutKind.advance ? strings.advance : strings.salary} ${hidden ? "•••• ₽" : money(data, status.lastPayout!.amountMinor)} (${DateFormat.MMMd(locale).format(status.lastPayout!.date)})',
+                '${strings.isRu ? "Последняя выплата:" : "Last payout:"} ${status.lastPayout!.kind == PayoutKind.advance ? strings.advance : strings.salary} ${hidden ? "•••• ${data.settings.currency.symbol}" : money(data, status.lastPayout!.amountMinor)} (${DateFormat.MMMd(locale).format(status.lastPayout!.date)})',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: scheme.outline,
                   fontStyle: FontStyle.italic,
@@ -3494,10 +3990,10 @@ class _PayoutsSection extends StatelessWidget {
               autofocus: true,
               decoration: InputDecoration(
                 labelText: strings.isRu
-                    ? 'Сумма аванса (₽)'
-                    : 'Advance amount (₽)',
+                    ? 'Сумма аванса (${data.settings.currency.symbol})'
+                    : 'Advance amount (${data.settings.currency.symbol})',
                 border: const OutlineInputBorder(),
-                prefixIcon: const Icon(Icons.currency_ruble_rounded),
+                prefixIcon: const Icon(Icons.payments_outlined),
               ),
             ),
             const SizedBox(height: 20),
@@ -3560,13 +4056,25 @@ Future<void> showShiftEditor(
   required DateTime date,
   required ShiftKind kind,
   Shift? existing,
+  DateTime? initialStart,
+  DateTime? initialEnd,
+  int? initialBreakMinutes,
+  VoidCallback? onSaved,
 }) async {
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (context) =>
-        _ShiftEditor(data: data, date: date, kind: kind, existing: existing),
+    builder: (context) => _ShiftEditor(
+      data: data,
+      date: date,
+      kind: kind,
+      existing: existing,
+      initialStart: initialStart,
+      initialEnd: initialEnd,
+      initialBreakMinutes: initialBreakMinutes,
+      onSaved: onSaved,
+    ),
   );
 }
 
@@ -3576,11 +4084,19 @@ class _ShiftEditor extends ConsumerStatefulWidget {
     required this.date,
     required this.kind,
     this.existing,
+    this.initialStart,
+    this.initialEnd,
+    this.initialBreakMinutes,
+    this.onSaved,
   });
   final AppState data;
   final DateTime date;
   final ShiftKind kind;
   final Shift? existing;
+  final DateTime? initialStart;
+  final DateTime? initialEnd;
+  final int? initialBreakMinutes;
+  final VoidCallback? onSaved;
 
   @override
   ConsumerState<_ShiftEditor> createState() => _ShiftEditorState();
@@ -3611,8 +4127,9 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
         : '',
   );
   late final TextEditingController breakMinutesCtrl = TextEditingController(
-    text: (widget.existing?.breakMinutes ?? 0) > 0
-        ? widget.existing!.breakMinutes.toString()
+    text: (widget.existing?.breakMinutes ?? widget.initialBreakMinutes ?? 0) > 0
+        ? (widget.existing?.breakMinutes ?? widget.initialBreakMinutes ?? 0)
+              .toString()
         : '',
   );
   late final TextEditingController tipsCtrl = TextEditingController(
@@ -3640,9 +4157,11 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
   late bool isHoliday = widget.existing?.isHoliday ?? false;
   late DateTime start =
       widget.existing?.actualStart ??
+      widget.initialStart ??
       const ScheduleService().startAt(widget.data.schedule, widget.date);
   late DateTime end =
       widget.existing?.actualEnd ??
+      widget.initialEnd ??
       const ScheduleService().endAt(widget.data.schedule, widget.date);
   late Set<String> people = widget.existing?.colleagueIds.toSet() ?? <String>{};
 
@@ -3855,18 +4374,19 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
           ],
           if (absencesEnabled) ...[
             const SizedBox(height: 12),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: ShiftKind.values
-                  .map(
-                    (k) => ChoiceChip(
-                      label: Text(strings.shiftKindName(k)),
-                      selected: shiftKind == k,
-                      onSelected: (_) => setState(() => shiftKind = k),
-                    ),
-                  )
-                  .toList(),
+            CraftInlineSelectorGrid<ShiftKind>(
+              items: [
+                for (final k in ShiftKind.values)
+                  CraftOptionItem<ShiftKind>(
+                    value: k,
+                    title: strings.shiftKindName(k),
+                    icon: k.isWorking
+                        ? Icons.work_outline_rounded
+                        : Icons.event_busy_outlined,
+                  ),
+              ],
+              selectedValue: shiftKind,
+              onChanged: (k) => setState(() => shiftKind = k),
             ),
           ],
           const SizedBox(height: 16),
@@ -3908,7 +4428,7 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
               decoration: InputDecoration(
                 labelText: strings.revenue,
                 prefixIcon: const Icon(Icons.point_of_sale_rounded),
-                suffixText: '₽',
+                suffixText: widget.data.settings.currency.symbol,
               ),
             ),
             const SizedBox(height: 12),
@@ -3957,9 +4477,12 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
                       decimal: true,
                     ),
                     decoration: InputDecoration(
-                      labelText: strings.customHourlyRateLabel,
+                      labelText: strings.customHourlyRateLabelFor(
+                        widget.data.settings.currency,
+                      ),
                       prefixIcon: const Icon(Icons.schedule_rounded),
-                      suffixText: strings.isRu ? '₽/ч' : 'RUB/h',
+                      suffixText:
+                          '${widget.data.settings.currency.symbol}/${strings.isRu ? "ч" : "h"}',
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -3970,9 +4493,11 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
                     decimal: true,
                   ),
                   decoration: InputDecoration(
-                    labelText: strings.customDailyRateLabel,
+                    labelText: strings.customDailyRateLabelFor(
+                      widget.data.settings.currency,
+                    ),
                     prefixIcon: const Icon(Icons.payments_outlined),
-                    suffixText: '₽',
+                    suffixText: widget.data.settings.currency.symbol,
                   ),
                 ),
                 if (absencesEnabled) ...[
@@ -4005,7 +4530,7 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
                     decoration: InputDecoration(
                       labelText: strings.tipsLabel,
                       prefixIcon: const Icon(Icons.volunteer_activism_outlined),
-                      suffixText: '₽',
+                      suffixText: widget.data.settings.currency.symbol,
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -4017,7 +4542,7 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
                     decoration: InputDecoration(
                       labelText: strings.bonusLabel,
                       prefixIcon: const Icon(Icons.add_circle_outline_rounded),
-                      suffixText: '₽',
+                      suffixText: widget.data.settings.currency.symbol,
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -4031,7 +4556,7 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
                       prefixIcon: const Icon(
                         Icons.remove_circle_outline_rounded,
                       ),
-                      suffixText: '₽',
+                      suffixText: widget.data.settings.currency.symbol,
                     ),
                   ),
                   SwitchListTile(
@@ -4178,6 +4703,7 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
                     isNightShift: absencesEnabled && isNightShift,
                     isHoliday: absencesEnabled && isHoliday,
                   );
+              widget.onSaved?.call();
               if (context.mounted) Navigator.pop(context);
             },
             child: Text(strings.save),
@@ -4677,18 +5203,19 @@ class _InlineShiftCompletionFormState
             ),
             const SizedBox(height: 20),
             if (absencesEnabled) ...[
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: ShiftKind.values
-                    .map(
-                      (k) => ChoiceChip(
-                        label: Text(strings.shiftKindName(k)),
-                        selected: _shiftKind == k,
-                        onSelected: (_) => setState(() => _shiftKind = k),
-                      ),
-                    )
-                    .toList(),
+              CraftInlineSelectorGrid<ShiftKind>(
+                items: [
+                  for (final k in ShiftKind.values)
+                    CraftOptionItem<ShiftKind>(
+                      value: k,
+                      title: strings.shiftKindName(k),
+                      icon: k.isWorking
+                          ? Icons.work_outline_rounded
+                          : Icons.event_busy_outlined,
+                    ),
+                ],
+                selectedValue: _shiftKind,
+                onChanged: (k) => setState(() => _shiftKind = k),
               ),
               const SizedBox(height: 16),
             ],
@@ -4744,7 +5271,7 @@ class _InlineShiftCompletionFormState
                 decoration: InputDecoration(
                   labelText: strings.revenue,
                   prefixIcon: const Icon(Icons.point_of_sale_rounded),
-                  suffixText: '₽',
+                  suffixText: widget.data.settings.currency.symbol,
                 ),
               ),
               const SizedBox(height: 12),
@@ -4795,9 +5322,12 @@ class _InlineShiftCompletionFormState
                         decimal: true,
                       ),
                       decoration: InputDecoration(
-                        labelText: strings.customHourlyRateLabel,
+                        labelText: strings.customHourlyRateLabelFor(
+                          widget.data.settings.currency,
+                        ),
                         prefixIcon: const Icon(Icons.schedule_rounded),
-                        suffixText: strings.isRu ? '₽/ч' : 'RUB/h',
+                        suffixText:
+                            '${widget.data.settings.currency.symbol}/${strings.isRu ? "ч" : "h"}',
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -4808,9 +5338,11 @@ class _InlineShiftCompletionFormState
                       decimal: true,
                     ),
                     decoration: InputDecoration(
-                      labelText: strings.customDailyRateLabel,
+                      labelText: strings.customDailyRateLabelFor(
+                        widget.data.settings.currency,
+                      ),
                       prefixIcon: const Icon(Icons.payments_outlined),
-                      suffixText: '₽',
+                      suffixText: widget.data.settings.currency.symbol,
                     ),
                   ),
                   if (absencesEnabled) ...[
@@ -4845,7 +5377,7 @@ class _InlineShiftCompletionFormState
                         prefixIcon: const Icon(
                           Icons.volunteer_activism_outlined,
                         ),
-                        suffixText: '₽',
+                        suffixText: widget.data.settings.currency.symbol,
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -4857,7 +5389,7 @@ class _InlineShiftCompletionFormState
                       decoration: InputDecoration(
                         labelText: strings.bonusLabel,
                         prefixIcon: const Icon(Icons.add_circle_outline_rounded),
-                        suffixText: '₽',
+                        suffixText: widget.data.settings.currency.symbol,
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -4871,7 +5403,7 @@ class _InlineShiftCompletionFormState
                         prefixIcon: const Icon(
                           Icons.remove_circle_outline_rounded,
                         ),
-                        suffixText: '₽',
+                        suffixText: widget.data.settings.currency.symbol,
                       ),
                     ),
                     SwitchListTile(
@@ -5106,7 +5638,7 @@ class _RecommendationAlert extends StatelessWidget {
 }
 
 class _SummaryCard extends StatelessWidget {
-  const _SummaryCard({super.key, required this.shift, required this.data});
+  const _SummaryCard({required this.shift, required this.data});
   final Shift shift;
   final AppState data;
   @override
@@ -5250,7 +5782,7 @@ class _HistoryRow extends StatelessWidget {
                   !shift.kind.isWorking
                       ? strings.shiftKindName(shift.kind)
                       : (data.payment.trackRevenue
-                            ? '${strings.revenue}: ${hidden ? "•••• ₽" : money(data, shift.revenueMinor)}'
+                            ? '${strings.revenue}: ${hidden ? "•••• ${data.settings.currency.symbol}" : money(data, shift.revenueMinor)}'
                             : strings.hoursLabel(shift.durationHours)),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -5644,19 +6176,26 @@ Future<void> _selectLanguage(
   AppController controller,
 ) async {
   final strings = Strings(data.settings.language);
-  final result = await showDialog<AppLanguage>(
+  final result = await showCraftSelectorSheet<AppLanguage>(
     context: context,
-    builder: (context) => SimpleDialog(
-      title: Text(strings.languageDialogTitle),
-      children: AppLanguage.values
-          .map(
-            (item) => SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, item),
-              child: Text(item == AppLanguage.russian ? 'Русский' : 'English'),
-            ),
-          )
-          .toList(),
-    ),
+    title: strings.languageDialogTitle,
+    selectedValue: data.settings.language,
+    items: const [
+      CraftOptionItem<AppLanguage>(
+        value: AppLanguage.russian,
+        title: 'Русский',
+        subtitle: 'Russian · Основной интерфейс и расчёты',
+        badge: 'RU',
+        icon: Icons.translate_rounded,
+      ),
+      CraftOptionItem<AppLanguage>(
+        value: AppLanguage.english,
+        title: 'English',
+        subtitle: 'English · Full UI and payroll reports',
+        badge: 'EN',
+        icon: Icons.language_rounded,
+      ),
+    ],
   );
   if (result != null) {
     await controller.updateSettings(data.settings.copyWith(language: result));
@@ -5669,27 +6208,23 @@ Future<void> _selectTheme(
   AppController controller,
 ) async {
   final ru = data.settings.language == AppLanguage.russian;
-  final result = await showDialog<AppThemeMode>(
+  final result = await showCraftSelectorSheet<AppThemeMode>(
     context: context,
-    builder: (context) => SimpleDialog(
-      title: Text(ru ? 'Дизайн' : 'Design'),
-      children: AppThemeMode.values
-          .map(
-            (item) => SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, item),
-              child: Row(
-                children: [
-                  _ThemePreview(mode: item),
-                  const SizedBox(width: 14),
-                  Expanded(child: Text(_themeName(item, ru))),
-                  if (item == data.settings.themeMode)
-                    const Icon(Icons.check_rounded),
-                ],
-              ),
-            ),
-          )
-          .toList(),
-    ),
+    title: ru ? 'Цветовая палитра' : 'Color palette',
+    searchable: true,
+    searchHint: ru ? 'Поиск палитры...' : 'Search palette...',
+    selectedValue: data.settings.themeMode,
+    items: [
+      for (final item in AppThemeMode.values)
+        CraftOptionItem<AppThemeMode>(
+          value: item,
+          title: _themeName(item, ru),
+          subtitle: item == AppThemeMode.chamber
+              ? (ru ? 'Тёмная палитра' : 'Dark palette')
+              : (ru ? 'Светлая палитра' : 'Light palette'),
+          leading: _ThemePreview(mode: item),
+        ),
+    ],
   );
   if (result != null) {
     await controller.updateSettings(data.settings.copyWith(themeMode: result));
@@ -5810,11 +6345,12 @@ Future<void> _editSchedule(
   WorkTime start = data.schedule.start;
   WorkTime end = data.schedule.end;
   final days = {...data.schedule.weekdays};
+  int customWorkDays = data.schedule.customWorkDays;
+  int customRestDays = data.schedule.customRestDays;
   final strings = Strings(data.settings.language);
   final isRu = strings.isRu;
-  final dayLabels = isRu
-      ? ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
-      : ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+  final workDaysCtrl = TextEditingController(text: '$customWorkDays');
+  final restDaysCtrl = TextEditingController(text: '$customRestDays');
   final result = await showDialog<Schedule>(
     context: context,
     builder: (context) => StatefulBuilder(
@@ -5823,18 +6359,53 @@ Future<void> _editSchedule(
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              DropdownButtonFormField<ScheduleType>(
-                initialValue: type,
-                items: ScheduleType.values
-                    .map(
-                      (item) => DropdownMenuItem(
-                        value: item,
-                        child: Text(_scheduleName(item, isRu)),
+              CraftCard(
+                onTap: () async {
+                  final picked = await showCraftSelectorSheet<ScheduleType>(
+                    context: context,
+                    title: strings.scheduleTitle,
+                    selectedValue: type,
+                    items: [
+                      for (final item in ScheduleType.values)
+                        CraftOptionItem<ScheduleType>(
+                          value: item,
+                          title: _scheduleName(item, isRu),
+                          subtitle: _scheduleDescription(item, isRu),
+                          icon: Icons.calendar_view_week_outlined,
+                        ),
+                    ],
+                  );
+                  if (picked != null) {
+                    setState(() => type = picked);
+                  }
+                },
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.calendar_view_week_outlined,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _scheduleName(type, isRu),
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
+                          Text(
+                            _scheduleDescription(type, isRu),
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
                       ),
-                    )
-                    .toList(),
-                onChanged: (value) => setState(() => type = value!),
+                    ),
+                    const Icon(Icons.expand_more_rounded),
+                  ],
+                ),
               ),
               const SizedBox(height: 12),
               _AdaptiveTimeFields(
@@ -5874,20 +6445,42 @@ Future<void> _editSchedule(
               if (type == ScheduleType.weekdays)
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
-                  child: Wrap(
-                    spacing: 4,
-                    children: List.generate(7, (index) {
-                      final day = index + 1;
-                      return FilterChip(
-                        label: Text(dayLabels[index]),
-                        selected: days.contains(day),
-                        onSelected: (value) => setState(
-                          () => value ? days.add(day) : days.remove(day),
-                        ),
-                      );
+                  child: CraftDayMatrixSelector(
+                    selectedWeekdays: days,
+                    onChanged: (next) => setState(() {
+                      days
+                        ..clear()
+                        ..addAll(next);
                     }),
+                    isRussian: isRu,
                   ),
                 ),
+              if (type == ScheduleType.customCycle) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: workDaysCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(
+                          labelText: strings.customWorkDaysLabel,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: restDaysCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(
+                          labelText: strings.customRestDaysLabel,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -5897,21 +6490,29 @@ Future<void> _editSchedule(
             child: Text(strings.cancel),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(
-              context,
-              data.schedule.copyWith(
-                type: type,
-                start: start,
-                end: end,
-                weekdays: days,
-              ),
-            ),
+            onPressed: () {
+              final w = (int.tryParse(workDaysCtrl.text.trim()) ?? customWorkDays).clamp(1, 365);
+              final r = (int.tryParse(restDaysCtrl.text.trim()) ?? customRestDays).clamp(1, 365);
+              Navigator.pop(
+                context,
+                data.schedule.copyWith(
+                  type: type,
+                  start: start,
+                  end: end,
+                  weekdays: days,
+                  customWorkDays: w,
+                  customRestDays: r,
+                ),
+              );
+            },
             child: Text(strings.save),
           ),
         ],
       ),
     ),
   );
+  workDaysCtrl.dispose();
+  restDaysCtrl.dispose();
   if (result != null) {
     await controller.updateSchedule(result);
   }
@@ -5923,6 +6524,7 @@ Future<void> _editPayment(
   AppController controller,
 ) async {
   final strings = Strings(data.settings.language);
+  final currency = data.settings.currency;
   final rate = TextEditingController(
     text: (data.payment.dailyRateMinor / 100).toStringAsFixed(2),
   );
@@ -5947,6 +6549,8 @@ Future<void> _editPayment(
   bool trackRevenue = data.payment.trackRevenue;
   SalaryCalculationMode salaryMode = data.payment.salaryMode;
   AdvanceCalculationMode advanceMode = data.payment.advanceMode;
+  PayoutCycle payoutCycle = data.payment.payoutCycle;
+  bool shiftWeekendPayout = data.payment.shiftWeekendPayout;
 
   final result = await showDialog<PaymentSettings>(
     context: context,
@@ -5956,8 +6560,30 @@ Future<void> _editPayment(
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              CraftButton(
+                secondary: true,
+                expand: true,
+                icon: Icons.functions_rounded,
+                label: strings.formulaBuilderTitle,
+                onPressed: () async {
+                  final customResult = await showFormulaBuilderSheet(
+                    context,
+                    initialPayment: data.payment.copyWith(
+                      salaryMode: salaryMode,
+                      trackRevenue: trackRevenue,
+                    ),
+                    currency: currency,
+                    isRussian: strings.isRu,
+                    privacyHidden: data.settings.privacyHidden,
+                  );
+                  if (customResult != null && context.mounted) {
+                    Navigator.pop(context, customResult);
+                  }
+                },
+              ),
+              const SizedBox(height: 12),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(
@@ -5983,32 +6609,19 @@ Future<void> _editPayment(
                 ),
               ),
               const SizedBox(height: 8),
-              DropdownButtonFormField<SalaryCalculationMode>(
-                initialValue: salaryMode,
-                isExpanded: true,
-                decoration: InputDecoration(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                ),
+              CraftInlineSelectorGrid<SalaryCalculationMode>(
                 items: [
-                  DropdownMenuItem(
-                    value: SalaryCalculationMode.daily,
-                    child: Text(strings.salaryModeDaily),
-                  ),
-                  DropdownMenuItem(
-                    value: SalaryCalculationMode.hourly,
-                    child: Text(strings.salaryModeHourly),
-                  ),
-                  DropdownMenuItem(
-                    value: SalaryCalculationMode.combined,
-                    child: Text(strings.salaryModeCombined),
-                  ),
+                  for (final m in SalaryCalculationMode.values)
+                    CraftOptionItem<SalaryCalculationMode>(
+                      value: m,
+                      title: strings.salaryModeName(m),
+                      icon: m == SalaryCalculationMode.customFormula
+                          ? Icons.functions_rounded
+                          : Icons.payments_outlined,
+                    ),
                 ],
-                onChanged: (mode) {
-                  if (mode != null) {
-                    setDialogState(() => salaryMode = mode);
-                  }
-                },
+                selectedValue: salaryMode,
+                onChanged: (m) => setDialogState(() => salaryMode = m),
               ),
               const SizedBox(height: 14),
               if (salaryMode == SalaryCalculationMode.daily ||
@@ -6018,7 +6631,7 @@ Future<void> _editPayment(
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
                     labelText: strings.isRu ? 'Оклад за смену' : 'Shift rate',
-                    suffixText: '₽',
+                    suffixText: currency.symbol,
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -6030,7 +6643,7 @@ Future<void> _editPayment(
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
                     labelText: strings.hourlyRateLabel,
-                    suffixText: strings.isRu ? '₽/ч' : 'RUB/h',
+                    suffixText: '${currency.symbol}/${strings.isRu ? "ч" : "h"}',
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -6048,6 +6661,55 @@ Future<void> _editPayment(
               ],
               const Divider(height: 20),
               Text(
+                strings.payoutCycleLabel,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              CraftCard(
+                onTap: () async {
+                  final picked = await showCraftSelectorSheet<PayoutCycle>(
+                    context: context,
+                    title: strings.payoutCycleLabel,
+                    selectedValue: payoutCycle,
+                    items: [
+                      for (final c in PayoutCycle.values)
+                        CraftOptionItem<PayoutCycle>(
+                          value: c,
+                          title: strings.payoutCycleName(c),
+                          subtitle: strings.payoutCycleDescription(c),
+                          icon: Icons.event_repeat_rounded,
+                        ),
+                    ],
+                  );
+                  if (picked != null) {
+                    setDialogState(() => payoutCycle = picked);
+                  }
+                },
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.event_repeat_rounded,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(strings.payoutCycleName(payoutCycle))),
+                    const Icon(Icons.expand_more_rounded),
+                  ],
+                ),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(strings.shiftWeekendPayoutLabel),
+                subtitle: Text(strings.shiftWeekendPayoutSubtitle),
+                value: shiftWeekendPayout,
+                onChanged: (v) => setDialogState(() => shiftWeekendPayout = v),
+              ),
+              const Divider(height: 20),
+              Text(
                 strings.advanceModeLabel,
                 style: TextStyle(
                   fontSize: 12,
@@ -6056,36 +6718,15 @@ Future<void> _editPayment(
                 ),
               ),
               const SizedBox(height: 8),
-              DropdownButtonFormField<AdvanceCalculationMode>(
-                initialValue: advanceMode,
-                isExpanded: true,
-                decoration: InputDecoration(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                ),
+              CraftInlineSelectorGrid<AdvanceCalculationMode>(
                 items: [
-                  DropdownMenuItem(
-                    value: AdvanceCalculationMode.percent,
-                    child: Text(strings.modePercent),
-                  ),
-                  DropdownMenuItem(
-                    value: AdvanceCalculationMode.shiftsWorked,
-                    child: Text(strings.modeShiftsWorked),
-                  ),
-                  DropdownMenuItem(
-                    value: AdvanceCalculationMode.fixedAmount,
-                    child: Text(strings.modeFixedAmount),
-                  ),
-                  DropdownMenuItem(
-                    value: AdvanceCalculationMode.hourly,
-                    child: Text(strings.modeHourly),
-                  ),
+                  CraftOptionItem(value: AdvanceCalculationMode.percent, title: strings.modePercent),
+                  CraftOptionItem(value: AdvanceCalculationMode.shiftsWorked, title: strings.modeShiftsWorked),
+                  CraftOptionItem(value: AdvanceCalculationMode.fixedAmount, title: strings.modeFixedAmount),
+                  CraftOptionItem(value: AdvanceCalculationMode.hourly, title: strings.modeHourly),
                 ],
-                onChanged: (mode) {
-                  if (mode != null) {
-                    setDialogState(() => advanceMode = mode);
-                  }
-                },
+                selectedValue: advanceMode,
+                onChanged: (m) => setDialogState(() => advanceMode = m),
               ),
               const SizedBox(height: 14),
               if (advanceMode == AdvanceCalculationMode.percent) ...[
@@ -6108,46 +6749,10 @@ Future<void> _editPayment(
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: InputDecoration(
                     labelText: strings.fixedAdvanceLabel,
-                    suffixText: '₽',
+                    suffixText: currency.symbol,
                     helperText: strings.isRu
                         ? 'Точная сумма выплачиваемого аванса'
                         : 'Exact advance payout amount',
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ] else if (advanceMode == AdvanceCalculationMode.shiftsWorked) ...[
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.35),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    strings.isRu
-                        ? 'Аванс рассчитывается по всем сменам с 1 по день аванса (по табелю). Остаток месяца — в зарплату.'
-                        : 'Advance calculates all shifts up to advance day. Remainder pays on salary day.',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(context).colorScheme.onSurface,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ] else if (advanceMode == AdvanceCalculationMode.hourly) ...[
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.35),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    strings.isRu
-                        ? 'Аванс рассчитывается по отработанным часам со смен с 1 по день аванса. Остаток месяца — в зарплату.'
-                        : 'Advance calculates hours worked up to advance day. Remainder pays on salary day.',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(context).colorScheme.onSurface,
-                    ),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -6183,7 +6788,7 @@ Future<void> _editPayment(
               final parsedSal = int.tryParse(salaryDay.text.trim()) ?? data.payment.salaryDay;
               Navigator.pop(
                 context,
-                PaymentSettings(
+                data.payment.copyWith(
                   dailyRateMinor: ((num.tryParse(rate.text.replaceAll(',', '.')) ?? 0) * 100).round(),
                   hourlyRateMinor: ((num.tryParse(hourlyRate.text.replaceAll(',', '.')) ?? 0) * 100).round(),
                   salaryMode: salaryMode,
@@ -6196,6 +6801,8 @@ Future<void> _editPayment(
                   trackRevenue: trackRevenue,
                   advanceMode: advanceMode,
                   fixedAdvanceMinor: ((num.tryParse(fixedAdvance.text.replaceAll(',', '.')) ?? 0) * 100).round(),
+                  payoutCycle: payoutCycle,
+                  shiftWeekendPayout: shiftWeekendPayout,
                 ),
               );
             },
@@ -6468,33 +7075,28 @@ Future<void> _selectCurrency(
   AppController controller,
 ) async {
   final isRu = data.settings.language == AppLanguage.russian;
-  await showDialog<void>(
+  final selected = await showCraftSelectorSheet<Currency>(
     context: context,
-    builder: (ctx) => SimpleDialog(
-      title: Text(isRu ? 'Выберите валюту' : 'Select currency'),
-      children: [
-        for (final c in Currency.values)
-          SimpleDialogOption(
-            onPressed: () {
-              controller.setCurrency(c);
-              Navigator.pop(ctx);
-            },
-            child: Row(
-              children: [
-                Text(
-                  '${c.symbol} ${c.code}',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(width: 10),
-                Expanded(child: Text(isRu ? c.labelRu : c.labelEn)),
-                if (data.settings.currency == c)
-                  const Icon(Icons.check_rounded, size: 18),
-              ],
-            ),
+    title: isRu ? 'Выберите валюту' : 'Select currency',
+    selectedValue: data.settings.currency,
+    items: [
+      for (final c in Currency.values)
+        CraftOptionItem<Currency>(
+          value: c,
+          title: '${c.symbol} · ${isRu ? c.labelRu : c.labelEn}',
+          subtitle: formatMoneyMinor(
+            150000,
+            currency: c,
+            isRussian: isRu,
           ),
-      ],
-    ),
+          badge: c.code,
+          icon: Icons.currency_exchange_rounded,
+        ),
+    ],
   );
+  if (selected != null) {
+    await controller.setCurrency(selected);
+  }
 }
 
 Future<void> _selectWidgetPrivacyMode(
@@ -6503,51 +7105,46 @@ Future<void> _selectWidgetPrivacyMode(
   AppController controller,
 ) async {
   final isRu = data.settings.language == AppLanguage.russian;
-  String label(WidgetPrivacyMode m) => switch (m) {
-    WidgetPrivacyMode.respectPrivacy =>
-      isRu ? 'Уважать «глаз» и PIN' : 'Respect eye & PIN privacy',
-    WidgetPrivacyMode.alwaysShow =>
-      isRu ? 'Всегда показывать суммы' : 'Always show amounts',
-    WidgetPrivacyMode.scheduleOnly =>
-      isRu ? 'Только расписание (без денег)' : 'Schedule only (no money)',
-  };
-  await showDialog<void>(
+  final selected = await showCraftSelectorSheet<WidgetPrivacyMode>(
     context: context,
-    builder: (ctx) => SimpleDialog(
-      title: Text(isRu ? 'Режим виджета' : 'Widget privacy mode'),
-      children: [
-        for (final m in WidgetPrivacyMode.values)
-          SimpleDialogOption(
-            onPressed: () {
-              controller.setWidgetPrivacyMode(m);
-              Navigator.pop(ctx);
-            },
-            child: Row(
-              children: [
-                Expanded(child: Text(label(m))),
-                if (data.settings.widgetPrivacyMode == m)
-                  const Icon(Icons.check_rounded, size: 18),
-              ],
-            ),
-          ),
-      ],
-    ),
+    title: isRu ? 'Приватность виджета' : 'Widget privacy mode',
+    selectedValue: data.settings.widgetPrivacyMode,
+    items: [
+      CraftOptionItem<WidgetPrivacyMode>(
+        value: WidgetPrivacyMode.respectPrivacy,
+        title: isRu ? 'Уважать «глаз» и PIN' : 'Respect eye & PIN privacy',
+        subtitle: isRu
+            ? 'Прячет суммы как •••• при активной защите'
+            : 'Hides amounts as •••• when privacy is active',
+        icon: Icons.visibility_off_outlined,
+      ),
+      CraftOptionItem<WidgetPrivacyMode>(
+        value: WidgetPrivacyMode.alwaysShow,
+        title: isRu ? 'Всегда показывать суммы' : 'Always show amounts',
+        subtitle: isRu
+            ? 'На виджете всегда видны смена, месяц и выплата'
+            : 'Always shows shift, month earnings and payout',
+        icon: Icons.visibility_outlined,
+      ),
+      CraftOptionItem<WidgetPrivacyMode>(
+        value: WidgetPrivacyMode.scheduleOnly,
+        title: isRu ? 'Только расписание (без денег)' : 'Schedule only (no money)',
+        subtitle: isRu
+            ? 'Показывает только дату и время ближайшей смены'
+            : 'Shows only next shift date and time',
+        icon: Icons.calendar_today_outlined,
+      ),
+    ],
   );
+  if (selected != null) {
+    await controller.setWidgetPrivacyMode(selected);
+  }
 }
-String _scheduleName(ScheduleType type, bool ru) => switch (type) {
-  ScheduleType.threeThree => '3/3',
-  ScheduleType.twoTwo => '2/2',
-  ScheduleType.fiveTwo => '5/2',
-  ScheduleType.weekdays => ru ? 'По дням недели' : 'Weekdays',
-};
-String _scheduleDescription(ScheduleType type, bool ru) => switch (type) {
-  ScheduleType.threeThree =>
-    ru ? 'Три рабочих / три выходных' : 'Three on / three off',
-  ScheduleType.twoTwo => ru ? 'Два рабочих / два выходных' : 'Two on / two off',
-  ScheduleType.fiveTwo =>
-    ru ? 'Пять рабочих / два выходных' : 'Five on / two off',
-  ScheduleType.weekdays => ru ? 'Выберите нужные дни' : 'Choose your days',
-};
+
+String _scheduleName(ScheduleType type, bool ru) =>
+    Strings(ru ? AppLanguage.russian : AppLanguage.english).scheduleTypeName(type);
+String _scheduleDescription(ScheduleType type, bool ru) =>
+    Strings(ru ? AppLanguage.russian : AppLanguage.english).scheduleTypeDescription(type);
 String _themeName(AppThemeMode mode, bool ru) => switch (mode) {
   AppThemeMode.standard => ru ? 'Графит' : 'Graphite',
   AppThemeMode.laboratory => ru ? 'Песок' : 'Sand',

@@ -7,6 +7,9 @@
 -keep class io.flutter.plugins.** { *; }
 -dontwarn io.flutter.embedding.**
 
+# Aperture Grafik native classes, widgets, receivers & canvas renderer
+-keep class app.aperturegrafik.mobile.** { *; }
+
 # sqflite
 -keep class com.tekartik.sqflite.** { *; }
 

@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_bg">#0F1012</color>
+    <color name="ic_launcher_bg_swiss">#0F1012</color>
+    <color name="ic_launcher_bg_swiss_paper">#F5F4F0</color>
+    <color name="ic_launcher_bg_liquid_glass">#0D1B2A</color>
+    <color name="ic_launcher_bg_braun">#232528</color>
+    <color name="ic_launcher_bg_neobrutal">#FFF4D6</color>
+    <color name="ic_launcher_bg_clay">#4F46E5</color>
 </resources>
