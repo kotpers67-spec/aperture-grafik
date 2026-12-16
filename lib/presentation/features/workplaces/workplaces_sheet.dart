@@ -1111,21 +1111,30 @@ class _WorkplacesSheetBody extends ConsumerWidget {
                       ],
                     ],
                     const SizedBox(height: 8),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(strings.shiftWeekendPayoutLabel),
-                      subtitle: Text(strings.shiftWeekendPayoutSubtitle),
-                      value: shiftWeekendPayout,
-                      onChanged: (v) =>
-                          setModalState(() => shiftWeekendPayout = v),
-                    ),
-                    if (existing != null)
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(isRu ? 'В архиве' : 'Archived'),
-                        value: archived,
-                        onChanged: (v) => setModalState(() => archived = v),
+                    Material(
+                      type: MaterialType.transparency,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(strings.shiftWeekendPayoutLabel),
+                            subtitle: Text(strings.shiftWeekendPayoutSubtitle),
+                            value: shiftWeekendPayout,
+                            onChanged: (v) =>
+                                setModalState(() => shiftWeekendPayout = v),
+                          ),
+                          if (existing != null)
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(isRu ? 'В архиве' : 'Archived'),
+                              value: archived,
+                              onChanged: (v) =>
+                                  setModalState(() => archived = v),
+                            ),
+                        ],
                       ),
+                    ),
                     SizedBox(height: style.sectionGap),
                     CraftButton(
                       label: isRu ? 'Сохранить' : 'Save',

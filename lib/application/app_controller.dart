@@ -58,6 +58,11 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
       _lastPersistedState = loaded;
       state = AsyncValue.data(loaded);
       unawaited(HomeWidgetBridge.updateFromState(loaded));
+      if (loaded.settings.featureModules.expensesEnabled &&
+          loaded.settings.featureModules.recurringExpensesEnabled &&
+          loaded.recurringExpenses.isNotEmpty) {
+        unawaited(applyMonthlyRecurringExpenses(DateTime.now()));
+      }
     } catch (error, stackTrace) {
       if (!mounted) return;
       state = AsyncValue.error(error, stackTrace);
@@ -1009,6 +1014,7 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     required int amountMinor,
     required String comment,
     String? workplaceId,
+    bool preserveNullWorkplace = false,
   }) async {
     if (!state.hasValue) return;
     final now = DateTime.now();
@@ -1016,13 +1022,16 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
         ? null
         : _data.expenses.where((e) => e.id == id).firstOrNull;
     if (id != null && existing == null) return;
+    final effectiveWorkplaceId = preserveNullWorkplace
+        ? workplaceId
+        : (workplaceId ?? existing?.workplaceId ?? _data.settings.activeWorkplaceId);
     final item = Expense(
       id: id ?? _uuid.v4(),
       date: DateTime(date.year, date.month, date.day),
       category: category,
       amountMinor: amountMinor < 0 ? 0 : amountMinor,
       comment: comment.trim(),
-      workplaceId: workplaceId ?? _data.settings.activeWorkplaceId,
+      workplaceId: effectiveWorkplaceId,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     );

@@ -149,6 +149,18 @@ class NotificationService {
     if (tz.timeZoneDatabase.locations.containsKey(tzName)) {
       return tz.getLocation(tzName);
     }
+    // Prefer fixed DST-free Etc/GMT±H zone for whole-hour offsets so Android
+    // short abbreviations (e.g. 'MSK', '+03') never resolve to a zone with
+    // opposite seasonal DST transitions.
+    if (now.timeZoneOffset.inMinutes % 60 == 0) {
+      final offsetHours = now.timeZoneOffset.inHours;
+      final etcName = offsetHours == 0
+          ? 'Etc/GMT'
+          : (offsetHours > 0 ? 'Etc/GMT-$offsetHours' : 'Etc/GMT+${-offsetHours}');
+      if (tz.timeZoneDatabase.locations.containsKey(etcName)) {
+        return tz.getLocation(etcName);
+      }
+    }
     final offsetMs = now.timeZoneOffset.inMilliseconds;
     for (final entry in tz.timeZoneDatabase.locations.entries) {
       final candidate = tz.TZDateTime.from(now.toUtc(), entry.value);

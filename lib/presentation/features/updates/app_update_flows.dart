@@ -9,9 +9,45 @@ import 'package:path_provider/path_provider.dart';
 import '../../../application/app_controller.dart';
 import '../../../core/l10n/strings.dart';
 import '../../../core/notifications/notification_service.dart';
+import '../../../domain/models.dart';
 import '../../../domain/update_backup_service.dart';
 import '../../../domain/update_service.dart';
 import '../../shared/app_ui_helpers.dart';
+
+const String _fallbackAppVersion = '0.6.3';
+
+Future<void> silentCheckUpdates(
+  BuildContext context, {
+  required bool Function() isMounted,
+  required AppState? Function() readState,
+}) async {
+  try {
+    PackageInfo? packageInfo;
+    try {
+      packageInfo = await PackageInfo.fromPlatform();
+    } catch (_) {}
+    final currentVersion = packageInfo?.version ?? _fallbackAppVersion;
+
+    const updateService = UpdateService();
+    final release = await updateService.checkForUpdates(
+      currentVersion: currentVersion,
+    );
+
+    if (!isMounted() || release == null || !release.isNewer || !context.mounted) {
+      return;
+    }
+    final data = readState();
+    if (data == null) return;
+    final strings = Strings(data.settings.language);
+    await promptUpdate(
+      context,
+      release,
+      currentVersion,
+      strings,
+      exportBackup: () => readState()?.toBackupJson() ?? data.toBackupJson(),
+    );
+  } catch (_) {}
+}
 
 Future<void> handleCheckUpdates(
   BuildContext context,
@@ -22,7 +58,7 @@ Future<void> handleCheckUpdates(
   try {
     packageInfo = await PackageInfo.fromPlatform();
   } catch (_) {}
-  final currentVersion = packageInfo?.version ?? '0.3.9';
+  final currentVersion = packageInfo?.version ?? _fallbackAppVersion;
 
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(
@@ -251,6 +287,7 @@ Future<void> promptUpdate(
       progressDialogOpen = false;
       final result = await updateService.installApk(targetPath);
       if (result.type != ResultType.done && context.mounted) {
+        final isPermDenied = result.type == ResultType.permissionDenied;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -260,8 +297,16 @@ Future<void> promptUpdate(
             ),
             duration: const Duration(seconds: 10),
             action: SnackBarAction(
-              label: strings.isRu ? 'Повторить' : 'Retry',
-              onPressed: () => updateService.installApk(targetPath),
+              label: isPermDenied
+                  ? (strings.isRu ? 'Настройки' : 'Settings')
+                  : (strings.isRu ? 'Повторить' : 'Retry'),
+              onPressed: () async {
+                if (isPermDenied) {
+                  await updateService.openUnknownAppSourcesSettings();
+                } else {
+                  await updateService.installApk(targetPath);
+                }
+              },
             ),
             backgroundColor: Theme.of(context).colorScheme.error,
           ),

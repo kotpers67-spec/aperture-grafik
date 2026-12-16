@@ -411,6 +411,7 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
                                 amountMinor: parsed,
                                 comment: commentCtrl.text,
                                 workplaceId: workplaceId,
+                                preserveNullWorkplace: true,
                               );
                           if (ctx.mounted) Navigator.pop(ctx);
                         },
@@ -780,13 +781,16 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
                         ),
                       ],
                       const SizedBox(height: 8),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(
-                          isRu ? 'Правило активно' : 'Rule enabled',
+                      Material(
+                        type: MaterialType.transparency,
+                        child: SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            isRu ? 'Правило активно' : 'Rule enabled',
+                          ),
+                          value: enabled,
+                          onChanged: (v) => setModalState(() => enabled = v),
                         ),
-                        value: enabled,
-                        onChanged: (v) => setModalState(() => enabled = v),
                       ),
                       SizedBox(height: style.elementGap),
                       CraftButton(

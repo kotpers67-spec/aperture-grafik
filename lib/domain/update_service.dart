@@ -512,6 +512,18 @@ class UpdateService {
     return '${tempDir.path}/update_aperture_grafik.apk';
   }
 
+  Future<bool> openUnknownAppSourcesSettings() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final opened = await _updaterChannel.invokeMethod<bool>(
+        'openUnknownAppSourcesSettings',
+      );
+      return opened ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<OpenResult> installApk(String filePath) async {
     final file = File(filePath);
     if (!await file.exists()) {

@@ -519,17 +519,25 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
                       suffixText: widget.data.settings.currency.symbol,
                     ),
                   ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(strings.nightShiftLabel),
-                    value: isNightShift,
-                    onChanged: (v) => setState(() => isNightShift = v),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(strings.holidayShiftLabel),
-                    value: isHoliday,
-                    onChanged: (v) => setState(() => isHoliday = v),
+                  Material(
+                    type: MaterialType.transparency,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(strings.nightShiftLabel),
+                          value: isNightShift,
+                          onChanged: (v) => setState(() => isNightShift = v),
+                        ),
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(strings.holidayShiftLabel),
+                          value: isHoliday,
+                          onChanged: (v) => setState(() => isHoliday = v),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ],
@@ -1176,17 +1184,26 @@ class _InlineShiftCompletionFormState
                         suffixText: widget.data.settings.currency.symbol,
                       ),
                     ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(strings.nightShiftLabel),
-                      value: _isNightShift,
-                      onChanged: (v) => setState(() => _isNightShift = v),
-                    ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(strings.holidayShiftLabel),
-                      value: _isHoliday,
-                      onChanged: (v) => setState(() => _isHoliday = v),
+                    Material(
+                      type: MaterialType.transparency,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(strings.nightShiftLabel),
+                            value: _isNightShift,
+                            onChanged: (v) =>
+                                setState(() => _isNightShift = v),
+                          ),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(strings.holidayShiftLabel),
+                            value: _isHoliday,
+                            onChanged: (v) => setState(() => _isHoliday = v),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ],

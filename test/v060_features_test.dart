@@ -1,9 +1,22 @@
+import 'package:aperture_grafik/application/app_controller.dart';
+import 'package:aperture_grafik/data/app_repository.dart';
 import 'package:aperture_grafik/domain/finance_service.dart';
 import 'package:aperture_grafik/domain/formula_engine.dart';
 import 'package:aperture_grafik/domain/models.dart';
 import 'package:aperture_grafik/domain/schedule_service.dart';
 import 'package:aperture_grafik/domain/schedule_share_service.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _MemoryRepo implements AppRepository {
+  _MemoryRepo(this._state);
+  AppState _state;
+  @override
+  Future<AppState> load() async => _state;
+  @override
+  Future<void> replace(AppState state) async => _state = state;
+  @override
+  Future<void> save(AppState state) async => _state = state;
+}
 
 void main() {
   group('v0.6.0 FormulaEngine & Tiered KPI', () {
@@ -194,5 +207,45 @@ void main() {
       expect(status.nextKind, PayoutKind.salary);
       expect(status.nextDate, DateTime(2026, 10, 16));
     });
+
+    test(
+      'AppController auto-applies monthly recurring expenses on init and preserves null workplace',
+      () async {
+        final now = DateTime.now();
+        final initial = AppState.initial().copyWith(
+          settings: AppState.initial().settings.copyWith(
+            activeWorkplaceId: 'wp-1',
+          ),
+          recurringExpenses: const [
+            RecurringExpenseRule(
+              id: 'rule-m1',
+              title: 'Связь и транспорт',
+              category: ExpenseCategory.transport,
+              amountMinor: 50000,
+              frequency: RecurringExpenseFrequency.monthly,
+              dayOfMonth: 1,
+            ),
+          ],
+        );
+        final repo = _MemoryRepo(initial);
+        final controller = AppController(repo);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(controller.state.requireValue.expenses.length, 1);
+
+        await controller.saveExpense(
+          date: now,
+          category: ExpenseCategory.other,
+          amountMinor: 12000,
+          comment: 'Общий расход',
+          workplaceId: null,
+          preserveNullWorkplace: true,
+        );
+        final saved = controller.state.requireValue.expenses
+            .where((e) => e.comment == 'Общий расход')
+            .single;
+        expect(saved.workplaceId, isNull);
+        controller.dispose();
+      },
+    );
   });
 }

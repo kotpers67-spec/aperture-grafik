@@ -1,6 +1,6 @@
 {
-  "version": "v0.6.2",
-  "versionCode": 27,
-  "changelog": "• Переработаны превью и живая отрисовка всех 4 Android-виджетов (скруглённые бэйджи/ячейки дней на Canvas, локализованные сэмплы, фикс отступов 4×3 и пустых полей 4×2)\n• Добавлена синхронизация виджетов сразу при старте приложения\n• Проведён аудит всех экранов на узком 360dp экране при масштабе шрифта 1.3x (исправлены карточка таймера, Material для SwitchListTile, выбор цели и заголовок активной смены)",
-  "apkDownloadUrl": "https://github.com/kotpers67-spec/aperture-grafik/releases/download/v0.6.2/aperture-grafik.apk"
+  "version": "v0.6.3",
+  "versionCode": 28,
+  "changelog": "• Автоначисление ежемесячных регулярных расходов сразу при старте приложения и сохранение общих расходов без точки (preserveNullWorkplace)\n• Кнопка «Настройки» при отказе в разрешении установки APK напрямую через MainActivity openUnknownAppSourcesSettings\n• Устойчивое DST-free определение часового пояса в NotificationService и Material ink-guard для SwitchListTile в редакторах\n• Включает все исправления виджетов и 360dp UI-аудита из v0.6.2",
+  "apkDownloadUrl": "https://github.com/kotpers67-spec/aperture-grafik/releases/download/v0.6.3/aperture-grafik.apk"
 }

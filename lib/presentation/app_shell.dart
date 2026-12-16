@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 
 import '../application/app_controller.dart';
 import '../core/l10n/strings.dart';
@@ -10,7 +9,6 @@ import '../core/platform/launcher_icon_bridge.dart';
 import '../core/security/app_lock_service.dart';
 import '../core/theme/style_spec.dart';
 import '../domain/models.dart';
-import '../domain/update_service.dart';
 import '../shared/widgets/craft_surface.dart';
 import 'features/calendar/calendar_page.dart';
 import 'features/expenses/expenses_sheet.dart';
@@ -131,33 +129,11 @@ class _AppShellState extends ConsumerState<AppShell>
     }
   }
 
-  Future<void> _silentCheckUpdates() async {
-    try {
-      PackageInfo? packageInfo;
-      try {
-        packageInfo = await PackageInfo.fromPlatform();
-      } catch (_) {}
-      final currentVersion = packageInfo?.version ?? '0.3.9';
-
-      const updateService = UpdateService();
-      final release = await updateService.checkForUpdates(
-        currentVersion: currentVersion,
-      );
-
-      if (!mounted || release == null || !release.isNewer) return;
-      final data = ref.read(appControllerProvider).asData?.value;
-      if (data == null) return;
-      final strings = Strings(data.settings.language);
-      await promptUpdate(
-        context,
-        release,
-        currentVersion,
-        strings,
-        exportBackup: () =>
-            ref.read(appControllerProvider).requireValue.toBackupJson(),
-      );
-    } catch (_) {}
-  }
+  Future<void> _silentCheckUpdates() => silentCheckUpdates(
+    context,
+    isMounted: () => mounted,
+    readState: () => ref.read(appControllerProvider).asData?.value,
+  );
 
   @override
   Widget build(BuildContext context) {
