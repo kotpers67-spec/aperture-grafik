@@ -1,6 +1,6 @@
 {
-  "version": "v0.6.0",
-  "versionCode": 25,
-  "changelog": "• Гибридная своя формула зарплаты (визуальные блоки, пороги KPI и строковый конструктор с AST-проверкой)\n• Симулятор «А что если?» — выбор желаемых дней без изменения основного графика с расчётом аванса и зарплаты\n• 6 переключаемых фирменных ярлыков (Swiss, Paper, Glass, Braun, Brutal, Clay) + App Shortcuts\n• 4 Android-виджета (2×1, 4×2, 4×3, 2×2) со стилизацией в 6 материалах приложения и полночным обновлением\n• Визуальные меню выбора и мультивыбор, живой таймер смены, сплит-смены, гибкие графики (1/2, 1/3, 2/2/3, N/M) и циклы выплат, авто-расходы и фикс багов v0.5.0",
-  "apkDownloadUrl": "https://github.com/kotpers67-spec/aperture-grafik/releases/download/v0.6.0/aperture-grafik.apk"
+  "version": "v0.6.1",
+  "versionCode": 26,
+  "changelog": "• Декомпозиция app_shell.dart на независимые модули экранов, редакторов и диалогов\n• Исправлено переполнение панели массового выбора в календаре, Material для SwitchListTile и автоактивация своей формулы\n• Добавлены UI widget-тесты для визуальных селекторов, конструктора формул, симулятора What-If и навигации",
+  "apkDownloadUrl": "https://github.com/kotpers67-spec/aperture-grafik/releases/download/v0.6.1/aperture-grafik.apk"
 }

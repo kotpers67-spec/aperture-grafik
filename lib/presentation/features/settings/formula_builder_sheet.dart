@@ -297,6 +297,9 @@ class _FormulaBuilderSheetState extends State<_FormulaBuilderSheet> {
         text: nextText,
         selection: TextSelection.collapsed(offset: targetCursor),
       );
+      if (nextText.trim().isNotEmpty) {
+        _salaryMode = SalaryCalculationMode.customFormula;
+      }
       _saveWarning = null;
     });
   }
@@ -652,20 +655,23 @@ class _FormulaBuilderSheetState extends State<_FormulaBuilderSheet> {
                 ),
               ),
               SizedBox(height: spec.elementGap),
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                value: _trackRevenue,
-                onChanged: (v) => setState(() => _trackRevenue = v),
-                title: Text(
-                  strings.trackRevenueLabel,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-                ),
-                subtitle: Text(
-                  strings.trackRevenueSubtitle,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
+              Material(
+                type: MaterialType.transparency,
+                child: SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  value: _trackRevenue,
+                  onChanged: (v) => setState(() => _trackRevenue = v),
+                  title: Text(
+                    strings.trackRevenueLabel,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    strings.trackRevenueSubtitle,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
               ),
@@ -902,7 +908,12 @@ class _FormulaBuilderSheetState extends State<_FormulaBuilderSheet> {
                 maxLength: FormulaEngine.maxLength,
                 minLines: 2,
                 maxLines: 4,
-                onChanged: (_) => setState(() => _saveWarning = null),
+                onChanged: (value) => setState(() {
+                  if (value.trim().isNotEmpty) {
+                    _salaryMode = SalaryCalculationMode.customFormula;
+                  }
+                  _saveWarning = null;
+                }),
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   fontFeatures: spec.numericFeatures,
                   fontWeight: FontWeight.w600,

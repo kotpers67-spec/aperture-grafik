@@ -1,7 +1,7 @@
 name: aperture_grafik
 description: Offline-first work schedule, revenue and pay tracker.
 publish_to: none
-version: 0.6.0+25
+version: 0.6.1+26
 
 environment:
   sdk: ^3.8.0
