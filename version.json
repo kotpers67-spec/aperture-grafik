@@ -1,6 +1,6 @@
 {
-  "version": "v0.6.5",
-  "versionCode": 30,
-  "changelog": "Shift reminder actions and optional aggregate decline counter.",
-  "apkDownloadUrl": "https://github.com/kotpers67-spec/aperture-grafik/releases/download/v0.6.5/aperture-grafik.apk"
+  "changelog": "Fixes false up-to-date reports; alternate update metadata; offline About version with build number and release history.",
+  "version": "v0.6.6",
+  "versionCode": 31,
+  "apkDownloadUrl": "https://github.com/kotpers67-spec/aperture-grafik/releases/download/v0.6.6/aperture-grafik.apk"
 }

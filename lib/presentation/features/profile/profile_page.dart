@@ -18,6 +18,7 @@ import '../simulator/what_if_simulator_sheet.dart';
 import '../updates/app_update_flows.dart';
 import '../workplaces/workplaces_sheet.dart';
 import 'launcher_and_widgets_section.dart';
+import 'about_version_tile.dart';
 import 'install_telemetry_section.dart';
 
 class ProfilePage extends ConsumerStatefulWidget {
@@ -54,9 +55,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             padding: const EdgeInsets.only(left: 4, bottom: 8),
             child: Text(
               strings.appModulesSubtitle,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ),
           SettingsSwitch(
@@ -134,7 +135,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
               modules.copyWith(homeWidgetEnabled: value),
             ),
             icon: Icons.widgets_outlined,
-            title: strings.isRu ? 'Виджет рабочего стола' : 'Home screen widget',
+            title: strings.isRu
+                ? 'Виджет рабочего стола'
+                : 'Home screen widget',
             subtitle: strings.isRu
                 ? 'Следующая смена и выплата на экране'
                 : 'Next shift & payout on Android home screen',
@@ -145,7 +148,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
               modules.copyWith(advancedAnalyticsEnabled: value),
             ),
             icon: Icons.insights_outlined,
-            title: strings.isRu ? 'Глубокая аналитика и поиск' : 'Deep analytics & search',
+            title: strings.isRu
+                ? 'Глубокая аналитика и поиск'
+                : 'Deep analytics & search',
             subtitle: strings.isRu
                 ? 'Дни недели, коллеги и фильтр смен'
                 : 'Weekdays, colleagues & shift search',
@@ -203,7 +208,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
               title: strings.isRu ? 'Приватность виджета' : 'Widget privacy',
               subtitle: switch (data.settings.widgetPrivacyMode) {
                 WidgetPrivacyMode.respectPrivacy =>
-                  strings.isRu ? 'Прятать суммы при «глазе»/PIN' : 'Respect eye/PIN privacy',
+                  strings.isRu
+                      ? 'Прятать суммы при «глазе»/PIN'
+                      : 'Respect eye/PIN privacy',
                 WidgetPrivacyMode.alwaysShow =>
                   strings.isRu ? 'Показывать всё' : 'Always show everything',
                 WidgetPrivacyMode.scheduleOnly =>
@@ -408,8 +415,10 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           SettingsTile(
             icon: Icons.functions_rounded,
             title: strings.formulaBuilderTitle,
-            subtitle: data.payment.salaryMode == SalaryCalculationMode.customFormula
-                ? (data.payment.customFormula ?? strings.salaryModeCustomFormula)
+            subtitle:
+                data.payment.salaryMode == SalaryCalculationMode.customFormula
+                ? (data.payment.customFormula ??
+                      strings.salaryModeCustomFormula)
                 : strings.salaryModeName(data.payment.salaryMode),
             onTap: () async {
               final updated = await showFormulaBuilderSheet(
@@ -488,11 +497,18 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
               final ver = snap.hasData
                   ? 'Aperture Grafik ${displayVersion(snap.data!.version)}'
                   : 'Aperture Grafik';
-              return SettingsTile(
-                icon: Icons.system_update_rounded,
-                title: strings.checkUpdates,
-                subtitle: ver,
-                onTap: () => handleCheckUpdates(context, strings, controller),
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SettingsTile(
+                    icon: Icons.system_update_rounded,
+                    title: strings.checkUpdates,
+                    subtitle: ver,
+                    onTap: () =>
+                        handleCheckUpdates(context, strings, controller),
+                  ),
+                  AboutVersionTile(info: snap.data, isRussian: strings.isRu),
+                ],
               );
             },
           ),

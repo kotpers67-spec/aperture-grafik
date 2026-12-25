@@ -14,7 +14,7 @@ import '../../../domain/update_backup_service.dart';
 import '../../../domain/update_service.dart';
 import '../../shared/app_ui_helpers.dart';
 
-const String _fallbackAppVersion = '0.6.5';
+const String _fallbackAppVersion = '0.6.6';
 
 Future<void> silentCheckUpdates(
   BuildContext context, {
@@ -33,7 +33,10 @@ Future<void> silentCheckUpdates(
       currentVersion: currentVersion,
     );
 
-    if (!isMounted() || release == null || !release.isNewer || !context.mounted) {
+    if (!isMounted() ||
+        release == null ||
+        !release.isNewer ||
+        !context.mounted) {
       return;
     }
     final data = readState();
@@ -89,7 +92,20 @@ Future<void> handleCheckUpdates(
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).hideCurrentSnackBar();
 
-  if (release == null || !release.isNewer) {
+  if (release == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          strings.isRu
+              ? '\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u043f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f. \u041f\u0440\u043e\u0432\u0435\u0440\u044c\u0442\u0435 \u0441\u0435\u0442\u044c.'
+              : 'Could not check for updates. Check your connection.',
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+    return;
+  }
+  if (!release.isNewer) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(

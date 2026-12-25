@@ -114,7 +114,9 @@ class SemVer {
     if (b.isEmpty) return -1;
     final aParts = a.split('.');
     final bParts = b.split('.');
-    final minLen = aParts.length < bParts.length ? aParts.length : bParts.length;
+    final minLen = aParts.length < bParts.length
+        ? aParts.length
+        : bParts.length;
     for (var i = 0; i < minLen; i++) {
       final ap = aParts[i];
       final bp = bParts[i];
@@ -185,7 +187,18 @@ class UpdateService {
 
     final httpClient = client ?? http.Client();
     try {
-      final latest = await _fetchGithubRelease(httpClient);
+      var latest = await _fetchGithubRelease(httpClient);
+      if (latest == null ||
+          !SemVer.parse(latest.version).isNewerThan(parsedCurrent)) {
+        final fallback = await _fetchPublicManifest(httpClient);
+        if (fallback != null &&
+            (latest == null ||
+                SemVer.parse(
+                  fallback.version,
+                ).isNewerThan(SemVer.parse(latest.version)))) {
+          latest = fallback;
+        }
+      }
       if (latest == null) return null;
 
       return AppReleaseInfo(
@@ -218,12 +231,67 @@ class UpdateService {
             headers: {
               'Accept': 'application/vnd.github.v3+json',
               'User-Agent': 'ApertureGrafik-Updater',
+              'Cache-Control': 'no-cache',
             },
           )
           .timeout(const Duration(seconds: 8));
       if (response.statusCode != 200) return null;
       return _parseGithubRelease(
         jsonDecode(response.body) as Map<String, dynamic>,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // Independent public CDN path, used if API is unavailable or stale.
+  // Never accept an arbitrary URL or a manifest for an unrelated repository.
+  Future<_ReleaseCandidate?> _fetchPublicManifest(http.Client client) async {
+    try {
+      final response = await client
+          .get(
+            Uri.parse(
+              'https://raw.githubusercontent.com/$githubRepo/main/version.json',
+            ),
+            headers: const {'Cache-Control': 'no-cache'},
+          )
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode != 200) return null;
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final tag = data['version'] as String;
+      final version = SemVer.parse(tag);
+      if (version.preRelease.isNotEmpty ||
+          version.build != 0 ||
+          tag != 'v$version')
+        return null;
+      final expected =
+          'https://github.com/$githubRepo/releases/download/$tag/aperture-grafik.apk';
+      if (data['apkDownloadUrl'] != expected) return null;
+      // Do not announce a release that has not been published yet.
+      final req = http.Request('HEAD', Uri.parse(expected))
+        ..followRedirects = false;
+      final asset = await client.send(req).timeout(const Duration(seconds: 8));
+      await _drainQuietly(asset.stream);
+      if (asset.statusCode != 200 &&
+          asset.statusCode != 302 &&
+          asset.statusCode != 301 &&
+          asset.statusCode != 307 &&
+          asset.statusCode != 308)
+        return null;
+      if (asset.statusCode != 200) {
+        final location = asset.headers['location'];
+        if (location == null) return null;
+        final redirected = Uri.parse(expected).resolve(location);
+        _validateDownloadUri(redirected);
+        if (redirected.host != 'release-assets.githubusercontent.com' &&
+            redirected.host != 'objects.githubusercontent.com')
+          return null;
+      }
+      return _ReleaseCandidate(
+        tag: tag,
+        version: version.toString(),
+        notes: data['changelog'] is String ? data['changelog'] as String : '',
+        downloadUrl: expected,
       );
     } catch (_) {
       return null;
@@ -320,8 +388,8 @@ class UpdateService {
           );
         }
 
-        final contentType =
-            (response.headers['content-type'] ?? '').toLowerCase();
+        final contentType = (response.headers['content-type'] ?? '')
+            .toLowerCase();
         if (contentType.contains('text/html') ||
             contentType.contains('text/plain') ||
             contentType.contains('application/json')) {
@@ -358,7 +426,9 @@ class UpdateService {
       final sink = tempFile.openWrite();
       var completed = false;
       try {
-        await for (final chunk in streamedResponse.stream.timeout(chunkTimeout)) {
+        await for (final chunk in streamedResponse.stream.timeout(
+          chunkTimeout,
+        )) {
           if (headerBytes.length < _zipMagicBytes.length) {
             final needed = _zipMagicBytes.length - headerBytes.length;
             headerBytes.addAll(
@@ -408,9 +478,7 @@ class UpdateService {
       }
       if (!_hasZipMagicHeader(headerBytes)) {
         await _deleteQuietly(tempFile);
-        throw const HttpException(
-          'Downloaded file is not a valid APK archive',
-        );
+        throw const HttpException('Downloaded file is not a valid APK archive');
       }
       if (hasher != null) {
         final actualHex = hasher.digestHex();
@@ -557,17 +625,70 @@ class UpdateService {
 /// Minimal FIPS 180-4 SHA-256 accumulator to avoid extra direct dependencies.
 class _Sha256Accumulator {
   static const List<int> _k = [
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
-    0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
-    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
-    0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
-    0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
-    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-    0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
-    0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
-    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    0x428a2f98,
+    0x71374491,
+    0xb5c0fbcf,
+    0xe9b5dba5,
+    0x3956c25b,
+    0x59f111f1,
+    0x923f82a4,
+    0xab1c5ed5,
+    0xd807aa98,
+    0x12835b01,
+    0x243185be,
+    0x550c7dc3,
+    0x72be5d74,
+    0x80deb1fe,
+    0x9bdc06a7,
+    0xc19bf174,
+    0xe49b69c1,
+    0xefbe4786,
+    0x0fc19dc6,
+    0x240ca1cc,
+    0x2de92c6f,
+    0x4a7484aa,
+    0x5cb0a9dc,
+    0x76f988da,
+    0x983e5152,
+    0xa831c66d,
+    0xb00327c8,
+    0xbf597fc7,
+    0xc6e00bf3,
+    0xd5a79147,
+    0x06ca6351,
+    0x14292967,
+    0x27b70a85,
+    0x2e1b2138,
+    0x4d2c6dfc,
+    0x53380d13,
+    0x650a7354,
+    0x766a0abb,
+    0x81c2c92e,
+    0x92722c85,
+    0xa2bfe8a1,
+    0xa81a664b,
+    0xc24b8b70,
+    0xc76c51a3,
+    0xd192e819,
+    0xd6990624,
+    0xf40e3585,
+    0x106aa070,
+    0x19a4c116,
+    0x1e376c08,
+    0x2748774c,
+    0x34b0bcb5,
+    0x391c0cb3,
+    0x4ed8aa4a,
+    0x5b9cca4f,
+    0x682e6ff3,
+    0x748f82ee,
+    0x78a5636f,
+    0x84c87814,
+    0x8cc70208,
+    0x90befffa,
+    0xa4506ceb,
+    0xbef9a3f7,
+    0xc67178f2,
   ];
 
   int _h0 = 0x6a09e667;
