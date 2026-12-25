@@ -10,6 +10,7 @@ import '../data/app_repository.dart';
 import '../data/sqlite_app_repository.dart';
 import '../domain/finance_service.dart';
 import '../domain/models.dart';
+import '../domain/shift_reminder_target.dart';
 
 final appRepositoryProvider = Provider<AppRepository>(
   (ref) => SqliteAppRepository(),
@@ -37,10 +38,8 @@ final appControllerProvider =
 void _ignoreSaveError(Object? _) {}
 
 class AppController extends StateNotifier<AsyncValue<AppState>> {
-  AppController(
-    this._repository, {
-    this.onSaveError = _ignoreSaveError,
-  }) : super(const AsyncValue.loading()) {
+  AppController(this._repository, {this.onSaveError = _ignoreSaveError})
+    : super(const AsyncValue.loading()) {
     initialize();
   }
 
@@ -86,7 +85,9 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
         // A newer save persists a complete state snapshot and will report its
         // own failure if it also cannot be written.
         final persisted = _lastPersistedState;
-        if (mounted && identical(state.asData?.value, value) && persisted != null) {
+        if (mounted &&
+            identical(state.asData?.value, value) &&
+            persisted != null) {
           state = AsyncValue.data(persisted);
           onSaveError(error);
         }
@@ -244,9 +245,7 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
       payment: payment,
       archived: archived,
     );
-    final others = _data.workplaces
-        .where((w) => w.id != workplace.id)
-        .toList();
+    final others = _data.workplaces.where((w) => w.id != workplace.id).toList();
     await _save(_data.copyWith(workplaces: [...others, workplace]));
   }
 
@@ -343,6 +342,37 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     );
   }
 
+  /// Records a skipped scheduled shift only when the exact notification target
+  /// is still pending. Never edits a recorded shift or creates earnings/expenses.
+  Future<bool> markReminderDayOff(
+    ShiftReminderTarget target, {
+    DateTime? now,
+  }) async {
+    final current = now ?? DateTime.now();
+    if (!state.hasValue || !target.canResolve(_data, current)) return false;
+    final shift = Shift(
+      id: _uuid.v4(),
+      date: target.date,
+      kind: ShiftKind.dayOff,
+      actualStart: target.date,
+      actualEnd: target.date,
+      colleagueIds: const [],
+      revenueMinor: 0,
+      earningsMinor: 0,
+      comment: '',
+      workplaceId: target.workplaceId,
+      createdAt: current,
+      updatedAt: current,
+    );
+    await _save(
+      _data.copyWith(
+        shifts: [..._data.shifts, shift]
+          ..sort((a, b) => b.date.compareTo(a.date)),
+      ),
+    );
+    return state.asData?.value.shifts.any((s) => s.id == shift.id) ?? false;
+  }
+
   Future<void> saveShift({
     String? id,
     required DateTime date,
@@ -364,17 +394,28 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     double? rateMultiplier,
     bool isNightShift = false,
     bool isHoliday = false,
+    ShiftReminderTarget? reminderTarget,
   }) async {
     if (!state.hasValue) return;
+    if (reminderTarget != null &&
+        (id != null ||
+            date != reminderTarget.date ||
+            !reminderTarget.canResolve(_data, DateTime.now())))
+      return;
     final existing = id == null
         ? null
         : _data.shifts.where((item) => item.id == id).firstOrNull;
     if (id != null && existing == null) return;
     final now = DateTime.now();
-    final effectiveWorkplaceId =
-        workplaceId ?? existing?.workplaceId ?? _data.settings.activeWorkplaceId;
+    final effectiveWorkplaceId = reminderTarget != null
+        ? reminderTarget.workplaceId
+        : (workplaceId ??
+              existing?.workplaceId ??
+              _data.settings.activeWorkplaceId);
     final payment = _finance.paymentForWorkplace(_data, effectiveWorkplaceId);
-    final shiftEnd = end.isBefore(start) ? end.add(const Duration(days: 1)) : end;
+    final shiftEnd = end.isBefore(start)
+        ? end.add(const Duration(days: 1))
+        : end;
     final cleanBreak = breakMinutes.clamp(0, 720);
     final durationMinutes = shiftEnd.difference(start).inMinutes - cleanBreak;
     final workedHours = durationMinutes < 0 ? 0.0 : durationMinutes / 60.0;
@@ -523,7 +564,9 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
       amountMinor: amountMinor,
       comment: comment.trim(),
       workplaceId:
-          workplaceId ?? existing?.workplaceId ?? _data.settings.activeWorkplaceId,
+          workplaceId ??
+          existing?.workplaceId ??
+          _data.settings.activeWorkplaceId,
       periodMonthIso: periodMonthIso ?? existing?.periodMonthIso,
       isNet: isNet ?? existing?.isNet,
       attachmentNote: attachmentNote ?? existing?.attachmentNote,
@@ -561,7 +604,8 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     final payment = _finance.paymentForWorkplace(_data, payout.workplaceId);
     final isLateMonthAdvance = payment.advanceDay > payment.salaryDay;
     final explicitPeriodMonth = _parsePeriodMonthIso(payout.periodMonthIso);
-    final periodMonth = explicitPeriodMonth ??
+    final periodMonth =
+        explicitPeriodMonth ??
         (payout.kind == PayoutKind.advance
             ? _finance.advanceAccrualMonth(
                 payout.date,
@@ -627,8 +671,9 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     if (payout.kind == PayoutKind.advance) {
       if (payment.advanceMode == AdvanceCalculationMode.percent) {
         final share = payment.advancePercent / 100;
-        impliedTotalMinor =
-            share <= 0 ? 0 : (actualAmountMinor / share).round();
+        impliedTotalMinor = share <= 0
+            ? 0
+            : (actualAmountMinor / share).round();
       } else {
         impliedTotalMinor = actualAmountMinor;
       }
@@ -673,7 +718,9 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
               s.adaptiveEarningsOriginalMinor ?? s.earningsMinor,
         );
       }).toList();
-      final updatedById = {for (final shift in updatedIncluded) shift.id: shift};
+      final updatedById = {
+        for (final shift in updatedIncluded) shift.id: shift,
+      };
       final updatedShifts = _data.shifts
           .map((shift) => updatedById[shift.id] ?? shift)
           .toList();
@@ -815,7 +862,9 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
       workplaceId: workplaceId ?? _data.settings.activeWorkplaceId,
     );
     await _save(
-      _data.copyWith(settings: _data.settings.copyWith(activeShiftTimer: timer)),
+      _data.copyWith(
+        settings: _data.settings.copyWith(activeShiftTimer: timer),
+      ),
     );
   }
 
@@ -920,7 +969,11 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
         _data.recurringExpenses.isEmpty) {
       return existingExpenses;
     }
-    final shiftDate = DateTime(shift.date.year, shift.date.month, shift.date.day);
+    final shiftDate = DateTime(
+      shift.date.year,
+      shift.date.month,
+      shift.date.day,
+    );
     final added = <Expense>[];
     for (final rule in _data.recurringExpenses) {
       if (!rule.enabled ||
@@ -932,7 +985,8 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
         continue;
       }
       final expenseId = _perShiftExpenseId(rule.id, shiftDate);
-      final exists = existingExpenses.any((e) => e.id == expenseId) ||
+      final exists =
+          existingExpenses.any((e) => e.id == expenseId) ||
           added.any((e) => e.id == expenseId);
       if (exists) continue;
       added.add(
@@ -985,7 +1039,8 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
       final targetDate = DateTime(now.year, now.month, targetDay);
       if (targetDate.isAfter(today)) continue;
       final expenseId = _monthlyExpenseId(rule.id, targetDate);
-      final exists = _data.expenses.any((e) => e.id == expenseId) ||
+      final exists =
+          _data.expenses.any((e) => e.id == expenseId) ||
           added.any((e) => e.id == expenseId);
       if (exists) continue;
       added.add(
@@ -1024,7 +1079,9 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     if (id != null && existing == null) return;
     final effectiveWorkplaceId = preserveNullWorkplace
         ? workplaceId
-        : (workplaceId ?? existing?.workplaceId ?? _data.settings.activeWorkplaceId);
+        : (workplaceId ??
+              existing?.workplaceId ??
+              _data.settings.activeWorkplaceId);
     final item = Expense(
       id: id ?? _uuid.v4(),
       date: DateTime(date.year, date.month, date.day),
@@ -1035,10 +1092,8 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     );
-    final updated = [
-      ..._data.expenses.where((e) => e.id != item.id),
-      item,
-    ]..sort((a, b) => b.date.compareTo(a.date));
+    final updated = [..._data.expenses.where((e) => e.id != item.id), item]
+      ..sort((a, b) => b.date.compareTo(a.date));
     await _save(_data.copyWith(expenses: updated));
   }
 

@@ -7,6 +7,7 @@ import '../../../core/l10n/strings.dart';
 import '../../../domain/finance_service.dart';
 import '../../../domain/models.dart';
 import '../../../domain/schedule_service.dart';
+import '../../../domain/shift_reminder_target.dart';
 import '../../../shared/widgets/craft_selectors.dart';
 import '../../shared/app_ui_helpers.dart';
 
@@ -20,6 +21,7 @@ Future<void> showShiftEditor(
   DateTime? initialEnd,
   int? initialBreakMinutes,
   VoidCallback? onSaved,
+  ShiftReminderTarget? reminderTarget,
 }) async {
   await showModalBottomSheet<void>(
     context: context,
@@ -34,6 +36,7 @@ Future<void> showShiftEditor(
       initialEnd: initialEnd,
       initialBreakMinutes: initialBreakMinutes,
       onSaved: onSaved,
+      reminderTarget: reminderTarget,
     ),
   );
 }
@@ -48,6 +51,7 @@ class _ShiftEditor extends ConsumerStatefulWidget {
     this.initialEnd,
     this.initialBreakMinutes,
     this.onSaved,
+    this.reminderTarget,
   });
   final AppState data;
   final DateTime date;
@@ -57,6 +61,7 @@ class _ShiftEditor extends ConsumerStatefulWidget {
   final DateTime? initialEnd;
   final int? initialBreakMinutes;
   final VoidCallback? onSaved;
+  final ShiftReminderTarget? reminderTarget;
 
   @override
   ConsumerState<_ShiftEditor> createState() => _ShiftEditorState();
@@ -206,7 +211,8 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
               .round();
     final parsedCustomHourlyRate = customHourlyRate.text.trim().isEmpty
         ? null
-        : ((num.tryParse(customHourlyRate.text.replaceAll(',', '.')) ?? 0) * 100)
+        : ((num.tryParse(customHourlyRate.text.replaceAll(',', '.')) ?? 0) *
+                  100)
               .round();
 
     final absencesEnabled =
@@ -230,8 +236,11 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
         ? num.tryParse(rateMultiplierCtrl.text.replaceAll(',', '.'))?.toDouble()
         : null;
     final rawWorkedMinutes = end.difference(start).inMinutes;
-    final workedHours = (computeWorkedHours(start, end) - parsedBreakMinutes / 60.0)
-        .clamp(0.0, 24.0);
+    final workedHours =
+        (computeWorkedHours(start, end) - parsedBreakMinutes / 60.0).clamp(
+          0.0,
+          24.0,
+        );
     final effectiveEnd = rawWorkedMinutes < 0
         ? end.add(const Duration(days: 1))
         : end;
@@ -384,7 +393,9 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
           if (widget.data.payment.trackRevenue) ...[
             TextField(
               controller: revenue,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               decoration: InputDecoration(
                 labelText: strings.revenue,
                 prefixIcon: const Icon(Icons.point_of_sale_rounded),
@@ -430,7 +441,8 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
                   ),
                   const SizedBox(height: 12),
                 ],
-                if (widget.data.payment.salaryMode != SalaryCalculationMode.daily) ...[
+                if (widget.data.payment.salaryMode !=
+                    SalaryCalculationMode.daily) ...[
                   TextField(
                     controller: customHourlyRate,
                     keyboardType: const TextInputType.numberWithOptions(
@@ -639,7 +651,10 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
                             100)
                         .round();
 
-              if (widget.data.payment.trackRevenue && percent != null && percent > 0 && amount <= 0) {
+              if (widget.data.payment.trackRevenue &&
+                  percent != null &&
+                  percent > 0 &&
+                  amount <= 0) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text(strings.revenueRequiredForPercentNotice),
@@ -651,6 +666,7 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
                   .read(appControllerProvider.notifier)
                   .saveShift(
                     id: widget.existing?.id,
+                    reminderTarget: widget.reminderTarget,
                     date: widget.date,
                     kind: shiftKind,
                     start: start,
@@ -658,11 +674,21 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
                     colleagueIds: people.toList(),
                     revenueMinor: widget.data.payment.trackRevenue ? amount : 0,
                     comment: comment.text,
-                    customRevenuePercent: widget.data.payment.trackRevenue ? percent : null,
+                    customRevenuePercent: widget.data.payment.trackRevenue
+                        ? percent
+                        : null,
                     customDailyRateMinor: rate,
                     customHourlyRateMinor: customHourlyRate.text.trim().isEmpty
                         ? null
-                        : ((num.tryParse(customHourlyRate.text.replaceAll(',', '.')) ?? 0) * 100).round(),
+                        : ((num.tryParse(
+                                        customHourlyRate.text.replaceAll(
+                                          ',',
+                                          '.',
+                                        ),
+                                      ) ??
+                                      0) *
+                                  100)
+                              .round(),
                     breakMinutes: parsedBreakMinutes,
                     tipsMinor: parsedTipsMinor,
                     bonusMinor: parsedBonusMinor,
@@ -817,7 +843,10 @@ class _InlineShiftCompletionFormState
                   100)
               .round();
 
-    if (widget.data.payment.trackRevenue && percent != null && percent > 0 && revenueMinor <= 0) {
+    if (widget.data.payment.trackRevenue &&
+        percent != null &&
+        percent > 0 &&
+        revenueMinor <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -861,7 +890,9 @@ class _InlineShiftCompletionFormState
           colleagueIds: _colleagueIds.toList(),
           revenueMinor: widget.data.payment.trackRevenue ? revenueMinor : 0,
           comment: _comment.text,
-          customRevenuePercent: widget.data.payment.trackRevenue ? percent : null,
+          customRevenuePercent: widget.data.payment.trackRevenue
+              ? percent
+              : null,
           customDailyRateMinor: rate,
           customHourlyRateMinor: hourly,
           breakMinutes: parsedBreakMinutes,
@@ -912,8 +943,11 @@ class _InlineShiftCompletionFormState
     final parsedRateMultiplier = absencesEnabled
         ? num.tryParse(_rateMultiplier.text.replaceAll(',', '.'))?.toDouble()
         : null;
-    final cardHours = (computeWorkedHours(_start, _end) - parsedBreakMinutes / 60.0)
-        .clamp(0.0, 24.0);
+    final cardHours =
+        (computeWorkedHours(_start, _end) - parsedBreakMinutes / 60.0).clamp(
+          0.0,
+          24.0,
+        );
     final liveEarningsMinor = const FinanceService().earnings(
       revenueMinor: widget.data.payment.trackRevenue ? parsedRevenue : 0,
       payment: widget.data.payment,
@@ -1093,7 +1127,8 @@ class _InlineShiftCompletionFormState
                     ),
                     const SizedBox(height: 12),
                   ],
-                  if (widget.data.payment.salaryMode != SalaryCalculationMode.daily) ...[
+                  if (widget.data.payment.salaryMode !=
+                      SalaryCalculationMode.daily) ...[
                     TextField(
                       controller: _customHourlyRate,
                       keyboardType: const TextInputType.numberWithOptions(
@@ -1166,7 +1201,9 @@ class _InlineShiftCompletionFormState
                       ),
                       decoration: InputDecoration(
                         labelText: strings.bonusLabel,
-                        prefixIcon: const Icon(Icons.add_circle_outline_rounded),
+                        prefixIcon: const Icon(
+                          Icons.add_circle_outline_rounded,
+                        ),
                         suffixText: widget.data.settings.currency.symbol,
                       ),
                     ),
@@ -1193,8 +1230,7 @@ class _InlineShiftCompletionFormState
                             contentPadding: EdgeInsets.zero,
                             title: Text(strings.nightShiftLabel),
                             value: _isNightShift,
-                            onChanged: (v) =>
-                                setState(() => _isNightShift = v),
+                            onChanged: (v) => setState(() => _isNightShift = v),
                           ),
                           SwitchListTile(
                             contentPadding: EdgeInsets.zero,

@@ -1,6 +1,6 @@
 {
-  "version": "v0.6.4",
-  "versionCode": 29,
-  "changelog": "• Добровольная диагностика выключена до явного согласия. Можно отказаться при первом запуске и менять решение в профиле. • Передаются только версия, платформа, случайный ID установки, запуск и фиксированные коды ошибок; IP отдельно для защиты сервера. Финансы, график и аккаунты не передаются. • 119 локальных тестов пройдено; APK подписан тем же ключом, что 0.6.3.",
-  "apkDownloadUrl": "https://github.com/kotpers67-spec/aperture-grafik/releases/download/v0.6.4/aperture-grafik.apk"
+  "version": "v0.6.5",
+  "versionCode": 30,
+  "changelog": "Shift reminder actions and optional aggregate decline counter.",
+  "apkDownloadUrl": "https://github.com/kotpers67-spec/aperture-grafik/releases/download/v0.6.5/aperture-grafik.apk"
 }

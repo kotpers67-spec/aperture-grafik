@@ -150,7 +150,9 @@
             </intent-filter>
         </receiver>
 
-        <!-- 4 Styled Home Screen Widgets -->
+        <receiver android:name="com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver" android:exported="false" />
+
+    <!-- 4 Styled Home Screen Widgets -->
         <receiver
             android:name=".ApertureShiftWidgetProvider"
             android:exported="true"

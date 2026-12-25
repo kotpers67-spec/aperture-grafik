@@ -8,12 +8,20 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'application/app_controller.dart';
 import 'core/notifications/notification_service.dart';
 import 'core/theme/app_theme.dart';
+import 'core/telemetry/install_telemetry.dart';
 import 'domain/models.dart';
 import 'presentation/app_shell.dart';
+import 'presentation/features/profile/install_telemetry_first_run_notice.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting();
+  await InstallTelemetry.instance.initialize();
+  final previousFlutterError = FlutterError.onError;
+  FlutterError.onError = (details) {
+    InstallTelemetry.instance.error('UNHANDLED_EXCEPTION');
+    previousFlutterError?.call(details);
+  };
   try {
     await NotificationService.instance.initialize();
   } catch (error) {
@@ -29,16 +37,21 @@ class ApertureApp extends ConsumerStatefulWidget {
   ConsumerState<ApertureApp> createState() => _ApertureAppState();
 }
 
-class _ApertureAppState extends ConsumerState<ApertureApp> {
+class _ApertureAppState extends ConsumerState<ApertureApp> with WidgetsBindingObserver {
   late final ProviderSubscription<AsyncValue<AppState>> _stateSubscription;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    InstallTelemetry.instance.foreground();
     _stateSubscription = ref.listenManual(appControllerProvider, (
       previous,
       next,
     ) {
+      if (next.hasError && previous?.hasError != true) {
+        InstallTelemetry.instance.error('STARTUP_FAILED');
+      }
       final data = next.asData?.value;
       if (data != null && data.settings.onboardingComplete) {
         final previousData = previous?.asData?.value;
@@ -60,7 +73,13 @@ class _ApertureAppState extends ConsumerState<ApertureApp> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) InstallTelemetry.instance.foreground();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _stateSubscription.close();
     super.dispose();
   }
@@ -85,6 +104,12 @@ class _ApertureAppState extends ConsumerState<ApertureApp> {
           : const Locale('ru'),
       supportedLocales: const [Locale('ru'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      builder: (context, child) => Column(
+        children: [
+          InstallTelemetryFirstRunNotice(isRussian: data?.settings.language != AppLanguage.english),
+          Expanded(child: child ?? const SizedBox.shrink()),
+        ],
+      ),
       home: state.when(
         loading: () => const _Splash(),
         error: (error, _) => _StartupError(error: error),

@@ -251,6 +251,7 @@ class CraftButton extends StatelessWidget {
     this.icon,
     this.secondary = false,
     this.expand = false,
+    this.maxLines = 1,
   });
 
   final String label;
@@ -258,6 +259,7 @@ class CraftButton extends StatelessWidget {
   final IconData? icon;
   final bool secondary;
   final bool expand;
+  final int maxLines;
 
   @override
   Widget build(BuildContext context) {
@@ -318,7 +320,7 @@ class CraftButton extends StatelessWidget {
           Flexible(
             child: Text(
               label,
-              maxLines: 1,
+              maxLines: maxLines,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelLarge?.copyWith(
                 color: fg,

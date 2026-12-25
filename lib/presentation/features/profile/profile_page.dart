@@ -18,6 +18,7 @@ import '../simulator/what_if_simulator_sheet.dart';
 import '../updates/app_update_flows.dart';
 import '../workplaces/workplaces_sheet.dart';
 import 'launcher_and_widgets_section.dart';
+import 'install_telemetry_section.dart';
 
 class ProfilePage extends ConsumerStatefulWidget {
   const ProfilePage({required this.data, super.key});
@@ -46,6 +47,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
         children: [
           WorkProfileHeader(data: data, isRussian: strings.isRu),
           const SizedBox(height: 22),
+          InstallTelemetrySection(isRussian: strings.isRu),
+          const SizedBox(height: 18),
           SectionTitle(strings.appModulesTitle),
           Padding(
             padding: const EdgeInsets.only(left: 4, bottom: 8),

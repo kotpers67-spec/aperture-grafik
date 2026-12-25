@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
@@ -5,6 +6,7 @@ import 'package:timezone/timezone.dart' as tz;
 import '../../domain/finance_service.dart';
 import '../../domain/models.dart';
 import '../../domain/schedule_service.dart';
+import '../../domain/shift_reminder_target.dart';
 
 enum PayoutNotificationType {
   eve, // 18:00 on the day before
@@ -39,6 +41,12 @@ typedef _NotificationScope = ({
   PaymentSettings payment,
 });
 
+class ShiftReminderAction {
+  const ShiftReminderAction(this.target, this.dayOff);
+  final ShiftReminderTarget target;
+  final bool dayOff;
+}
+
 class NotificationService {
   NotificationService._();
 
@@ -52,7 +60,27 @@ class NotificationService {
 
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
-  final ScheduleService _schedule = const ScheduleService();
+  static const ScheduleService _schedule = ScheduleService();
+  final pendingShiftAction = ValueNotifier<ShiftReminderAction?>(null);
+
+  static const workedActionId = 'shift_worked_v1';
+  static const dayOffActionId = 'shift_day_off_v1';
+
+  void _receiveResponse(NotificationResponse response) {
+    final target = ShiftReminderTarget.fromPayload(response.payload);
+    if (target == null) return;
+    final action = response.actionId;
+    if (action != null &&
+        action.isNotEmpty &&
+        action != workedActionId &&
+        action != dayOffActionId)
+      return;
+    pendingShiftAction.value = ShiftReminderAction(
+      target,
+      action == dayOffActionId,
+    );
+  }
+
   static const FinanceService _finance = FinanceService();
 
   bool _initialized = false;
@@ -81,6 +109,7 @@ class NotificationService {
     final a = previous.settings;
     final b = next.settings;
     if (a.language != b.language ||
+        a.privacyHidden != b.privacyHidden ||
         a.notificationsEnabled != b.notificationsEnabled ||
         a.payoutNotificationsEnabled != b.payoutNotificationsEnabled ||
         a.activeWorkplaceId != b.activeWorkplaceId ||
@@ -156,7 +185,9 @@ class NotificationService {
       final offsetHours = now.timeZoneOffset.inHours;
       final etcName = offsetHours == 0
           ? 'Etc/GMT'
-          : (offsetHours > 0 ? 'Etc/GMT-$offsetHours' : 'Etc/GMT+${-offsetHours}');
+          : (offsetHours > 0
+                ? 'Etc/GMT-$offsetHours'
+                : 'Etc/GMT+${-offsetHours}');
       if (tz.timeZoneDatabase.locations.containsKey(etcName)) {
         return tz.getLocation(etcName);
       }
@@ -179,7 +210,13 @@ class NotificationService {
         const InitializationSettings(
           android: AndroidInitializationSettings('@mipmap/ic_launcher'),
         ),
+        onDidReceiveNotificationResponse: _receiveResponse,
       );
+      final launch = await _plugin.getNotificationAppLaunchDetails();
+      if (launch?.didNotificationLaunchApp == true &&
+          launch?.notificationResponse != null) {
+        _receiveResponse(launch!.notificationResponse!);
+      }
       final android = _plugin
           .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin
@@ -208,8 +245,9 @@ class NotificationService {
     String title,
     String body,
     tz.TZDateTime scheduledDate,
-    NotificationDetails details,
-  ) async {
+    NotificationDetails details, {
+    String? payload,
+  }) async {
     try {
       await _plugin.zonedSchedule(
         id,
@@ -218,6 +256,7 @@ class NotificationService {
         scheduledDate,
         details,
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        payload: payload,
       );
     } catch (_) {
       // Ignore scheduling failures on restricted devices or missing permissions.
@@ -236,19 +275,27 @@ class NotificationService {
     if (!state.settings.notificationsEnabled) return;
 
     final now = DateTime.now();
-    final target = _nextIncompleteShiftEnd(state, now);
-    if (target == null) return;
+    final reminder = nextIncompleteShift(state, now);
+    if (reminder == null) return;
+    final target = reminder.end;
+    final dateLabel =
+        '${reminder.date.day.toString().padLeft(2, '0')}.${reminder.date.month.toString().padLeft(2, '0')}';
+    final workplace = state.settings.privacyHidden
+        ? null
+        : reminder.workplace(state)?.name;
+    final label = workplace == null ? dateLabel : '$dateLabel · $workplace';
 
     final isRussian = state.settings.language == AppLanguage.russian;
     if (target.isAfter(now)) {
       await _safeZonedSchedule(
         _endNotificationId,
-        isRussian ? 'Смена закончилась' : 'Shift has ended',
+        isRussian ? 'Смена закончилась · $label' : 'Shift has ended · $label',
         isRussian
             ? 'Заполните коллег, выручку и комментарий за смену.'
             : 'Add colleagues, revenue, and an optional comment.',
         tz.TZDateTime.from(target, tz.local),
-        _notificationDetails,
+        _shiftNotificationDetails(isRussian),
+        payload: reminder.payload,
       );
     }
 
@@ -259,7 +306,9 @@ class NotificationService {
       if (generation != null && generation != _scheduleGeneration) return;
       await _safeZonedSchedule(
         _firstRepeatNotificationId + index,
-        isRussian ? 'Заполните данные о смене' : 'Complete shift details',
+        isRussian
+            ? 'Заполните данные о смене · $label'
+            : 'Complete shift details · $label',
         isRussian
             ? 'Напоминание: укажите коллег и выручку за завершённую смену.'
             : 'Reminder: add colleagues and revenue for the finished shift.',
@@ -267,7 +316,8 @@ class NotificationService {
           firstReminder.add(Duration(minutes: 30 * index)),
           tz.local,
         ),
-        _notificationDetails,
+        _shiftNotificationDetails(isRussian),
+        payload: reminder.payload,
       );
     }
   }
@@ -384,7 +434,8 @@ class NotificationService {
       if (workplaceId != null && p.workplaceId != workplaceId) return false;
       if (p.kind != kind) return false;
       final explicitMonth = _parsePeriodMonthIso(p.periodMonthIso);
-      final accrual = explicitMonth ??
+      final accrual =
+          explicitMonth ??
           (kind == PayoutKind.advance
               ? _finance.advanceAccrualMonth(
                   p.date,
@@ -617,15 +668,18 @@ class NotificationService {
 
   static String _eventTitle(PayoutNotificationEvent event, bool isRussian) {
     final base = switch (event.type) {
-      PayoutNotificationType.eve => event.kind == PayoutKind.advance
-          ? (isRussian ? 'Завтра аванс' : 'Advance tomorrow')
-          : (isRussian ? 'Завтра зарплата' : 'Payday tomorrow'),
-      PayoutNotificationType.dayOf => event.kind == PayoutKind.advance
-          ? (isRussian ? 'День аванса' : 'Advance payout day')
-          : (isRussian ? 'День зарплаты' : 'Salary payout day'),
-      PayoutNotificationType.followUp => event.kind == PayoutKind.advance
-          ? (isRussian ? 'Напоминание об авансе' : 'Advance reminder')
-          : (isRussian ? 'Напоминание о зарплате' : 'Salary reminder'),
+      PayoutNotificationType.eve =>
+        event.kind == PayoutKind.advance
+            ? (isRussian ? 'Завтра аванс' : 'Advance tomorrow')
+            : (isRussian ? 'Завтра зарплата' : 'Payday tomorrow'),
+      PayoutNotificationType.dayOf =>
+        event.kind == PayoutKind.advance
+            ? (isRussian ? 'День аванса' : 'Advance payout day')
+            : (isRussian ? 'День зарплаты' : 'Salary payout day'),
+      PayoutNotificationType.followUp =>
+        event.kind == PayoutKind.advance
+            ? (isRussian ? 'Напоминание об авансе' : 'Advance reminder')
+            : (isRussian ? 'Напоминание о зарплате' : 'Salary reminder'),
     };
     final wp = event.workplaceName?.trim();
     if (wp != null && wp.isNotEmpty) {
@@ -734,43 +788,36 @@ class NotificationService {
     }
   }
 
-  DateTime? _nextIncompleteShiftEnd(AppState state, DateTime now) {
+  @visibleForTesting
+  static ShiftReminderTarget? nextIncompleteShift(
+    AppState state,
+    DateTime now,
+  ) {
     final today = DateTime(now.year, now.month, now.day);
-    final scopes = _activeScopes(state);
-    DateTime? earliestPast;
-    DateTime? earliestFuture;
-
-    for (final scope in scopes) {
-      for (final day in <DateTime>[
-        today,
-        today.subtract(const Duration(days: 1)),
-      ]) {
-        if (_schedule.isWorkDay(scope.schedule, day) &&
-            !_hasCompletedShift(
-              state,
-              day,
-              workplaceId: scope.workplaceId,
-            )) {
-          final end = _schedule.endAt(scope.schedule, day);
-          if (!end.isAfter(now)) {
-            if (earliestPast == null || end.isBefore(earliestPast)) {
-              earliestPast = end;
-            }
+    ShiftReminderTarget? earliestPast;
+    ShiftReminderTarget? earliestFuture;
+    for (final scope in _activeScopes(state)) {
+      // Preserve the workday, not the end day, for overnight shifts.
+      for (var offset = -1; offset < 370; offset++) {
+        final day = DateTime(today.year, today.month, today.day + offset);
+        if (!_schedule.isWorkDay(scope.schedule, day)) continue;
+        final reminder = ShiftReminderTarget(
+          date: day,
+          start: _schedule.startAt(scope.schedule, day),
+          end: _schedule.endAt(scope.schedule, day),
+          workplaceId: scope.workplaceId,
+        );
+        if (reminder.schedule(state) == null ||
+            reminder.hasRecordedOutcome(state))
+          continue;
+        if (!reminder.end.isAfter(now)) {
+          if (earliestPast == null || reminder.end.isBefore(earliestPast.end)) {
+            earliestPast = reminder;
           }
-        }
-      }
-
-      for (var offset = 0; offset < 370; offset++) {
-        final day = today.add(Duration(days: offset));
-        if (_schedule.isWorkDay(scope.schedule, day) &&
-            !_hasCompletedShift(
-              state,
-              day,
-              workplaceId: scope.workplaceId,
-            )) {
-          final end = _schedule.endAt(scope.schedule, day);
-          if (earliestFuture == null || end.isBefore(earliestFuture)) {
-            earliestFuture = end;
+        } else {
+          if (earliestFuture == null ||
+              reminder.end.isBefore(earliestFuture.end)) {
+            earliestFuture = reminder;
           }
           break;
         }
@@ -779,34 +826,33 @@ class NotificationService {
     return earliestPast ?? earliestFuture;
   }
 
-  bool _hasCompletedShift(
-    AppState state,
-    DateTime day, {
-    String? workplaceId,
-  }) =>
-      state.shifts.any(
-        (shift) =>
-            shift.kind.isWorking &&
-            (workplaceId == null || shift.workplaceId == workplaceId) &&
-            shift.date.year == day.year &&
-            shift.date.month == day.month &&
-            shift.date.day == day.day,
-      );
-
   static DateTime nextHalfHourAfter(DateTime value) {
     final minute = value.minute < 30 ? 30 : 60;
     return DateTime(value.year, value.month, value.day, value.hour, minute);
   }
 
-  static const _notificationDetails = NotificationDetails(
-    android: AndroidNotificationDetails(
-      'shift_end',
-      'Shift end reminders',
-      channelDescription: 'Reminders to complete a finished shift',
-      importance: Importance.high,
-      priority: Priority.high,
-    ),
-  );
+  static NotificationDetails _shiftNotificationDetails(bool isRussian) =>
+      NotificationDetails(
+        android: AndroidNotificationDetails(
+          'shift_end',
+          'Shift end reminders',
+          channelDescription: 'Reminders to complete a finished shift',
+          importance: Importance.high,
+          priority: Priority.high,
+          actions: [
+            AndroidNotificationAction(
+              workedActionId,
+              isRussian ? 'Работал' : 'Worked',
+              showsUserInterface: true,
+            ),
+            AndroidNotificationAction(
+              dayOffActionId,
+              isRussian ? 'Смены не было' : 'No shift',
+              showsUserInterface: true,
+            ),
+          ],
+        ),
+      );
 
   static const _payoutNotificationDetails = NotificationDetails(
     android: AndroidNotificationDetails(

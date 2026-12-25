@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../application/app_controller.dart';
 import '../core/l10n/strings.dart';
+import '../core/notifications/notification_service.dart';
 import '../core/platform/launcher_icon_bridge.dart';
 import '../core/security/app_lock_service.dart';
 import '../core/theme/style_spec.dart';
@@ -46,11 +47,16 @@ class _AppShellState extends ConsumerState<AppShell>
   bool _locked = false;
   bool _lockInitialized = false;
   StreamSubscription<String>? _quickActionSub;
+  bool _processingShiftReminder = false;
+  bool _shiftReminderCallbackQueued = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    NotificationService.instance.pendingShiftAction.addListener(
+      _scheduleShiftReminderAction,
+    );
     _quickActionSub = LauncherIconBridge.onQuickAction.listen(
       _handleQuickAction,
     );
@@ -64,7 +70,9 @@ class _AppShellState extends ConsumerState<AppShell>
       if (nativeIcon != null &&
           data != null &&
           data.settings.launcherIcon != nativeIcon) {
-        await ref.read(appControllerProvider.notifier).setLauncherIcon(nativeIcon);
+        await ref
+            .read(appControllerProvider.notifier)
+            .setLauncherIcon(nativeIcon);
       }
     });
     if (!_hasCheckedUpdatesOnStartup) {
@@ -99,8 +107,107 @@ class _AppShellState extends ConsumerState<AppShell>
     }
   }
 
+  // Foreground action routing intentionally uses the existing app lock. A
+  // notification payload is not authority to change financial records silently.
+  void _scheduleShiftReminderAction() {
+    if (!mounted ||
+        _shiftReminderCallbackQueued ||
+        NotificationService.instance.pendingShiftAction.value == null)
+      return;
+    _shiftReminderCallbackQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _shiftReminderCallbackQueued = false;
+      if (mounted) unawaited(_consumeShiftReminderAction());
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _consumeShiftReminderAction() async {
+    if (!mounted || !_lockInitialized || _locked || _processingShiftReminder)
+      return;
+    final pending = NotificationService.instance.pendingShiftAction;
+    final action = pending.value;
+    final data = ref.read(appControllerProvider).asData?.value;
+    if (action == null || data == null || !data.settings.onboardingComplete)
+      return;
+    final target = action.target;
+    pending.value = null;
+    if (!target.canResolve(data, DateTime.now())) return;
+    final ru = Strings(data.settings.language).isRu;
+    final schedule = target.schedule(data);
+    if (schedule == null) return;
+    final workplace = target.workplace(data);
+    _processingShiftReminder = true;
+    try {
+      if (action.dayOff) {
+        final dateLabel =
+            '${target.date.day.toString().padLeft(2, '0')}.${target.date.month.toString().padLeft(2, '0')}.${target.date.year}';
+        final label = workplace == null
+            ? dateLabel
+            : '$dateLabel · ${workplace.name}';
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(ru ? 'Смены не было?' : 'No shift?'),
+            content: Text(
+              ru
+                  ? '$label — отметить выходной без начисления зарплаты и отключить напоминания за эту смену?'
+                  : '$label — mark as a day off without earnings and stop reminders for this shift?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(ru ? 'Отмена' : 'Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(ru ? 'Отметить выходной' : 'Mark day off'),
+              ),
+            ],
+          ),
+        );
+        if (ok == true && mounted && !_locked) {
+          final saved = await ref
+              .read(appControllerProvider.notifier)
+              .markReminderDayOff(target);
+          if (mounted && saved) {
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+              SnackBar(
+                content: Text(ru ? 'Выходной отмечен' : 'Day off recorded'),
+              ),
+            );
+          }
+        }
+      } else {
+        await showShiftEditor(
+          context,
+          data: data.copyWith(
+            schedule: schedule,
+            payment: workplace?.payment ?? data.payment,
+          ),
+          date: target.date,
+          kind: ShiftKind.scheduled,
+          initialStart: target.start,
+          initialEnd: target.end,
+          reminderTarget: target,
+        );
+      }
+    } finally {
+      _processingShiftReminder = false;
+      final duplicate = pending.value;
+      if (duplicate?.target.payload == target.payload &&
+          duplicate?.dayOff == action.dayOff) {
+        pending.value = null;
+      }
+      _scheduleShiftReminderAction();
+    }
+  }
+
   @override
   void dispose() {
+    NotificationService.instance.pendingShiftAction.removeListener(
+      _scheduleShiftReminderAction,
+    );
     _quickActionSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -108,6 +215,7 @@ class _AppShellState extends ConsumerState<AppShell>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _scheduleShiftReminderAction();
     if (state == AppLifecycleState.paused) {
       final data = ref.read(appControllerProvider).asData?.value;
       if (data != null &&
@@ -160,7 +268,7 @@ class _AppShellState extends ConsumerState<AppShell>
     if (asyncState.hasError && !asyncState.hasValue) {
       final isRuError =
           WidgetsBinding.instance.platformDispatcher.locale.languageCode ==
-              'ru';
+          'ru';
       return Scaffold(
         body: Center(
           child: Padding(
@@ -191,6 +299,7 @@ class _AppShellState extends ConsumerState<AppShell>
         },
       );
     }
+    _scheduleShiftReminderAction();
     final pages = [
       HomePage(data: data),
       CalendarPage(data: data),
