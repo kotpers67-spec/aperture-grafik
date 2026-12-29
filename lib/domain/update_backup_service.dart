@@ -23,10 +23,16 @@ class UpdateBackupService {
   }
 
   void _validateJsonContents(String contents) {
-    if (contents.trim().isEmpty) {
+    final normalized = contents.startsWith('\uFEFF')
+        ? contents.substring(1)
+        : contents;
+    if (normalized.trim().isEmpty) {
       throw const FormatException('Backup contents must not be empty');
     }
-    jsonDecode(contents);
+    final decoded = jsonDecode(normalized);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Backup contents must be a JSON object');
+    }
   }
 
   Directory _backupDirectoryFor(Directory documentsDirectory) {

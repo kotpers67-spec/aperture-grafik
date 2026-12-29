@@ -25,6 +25,7 @@ class LiveShiftTimerCard extends ConsumerStatefulWidget {
     DateTime start,
     DateTime end,
     int breakMinutes,
+    String? workplaceId,
   )
   onFinishTimer;
 
@@ -50,7 +51,7 @@ class _LiveShiftTimerCardState extends ConsumerState<LiveShiftTimerCard> {
 
   void _syncTicker() {
     final timer = widget.data.settings.activeShiftTimer;
-    if (timer != null && !timer.isPaused) {
+    if (timer != null) {
       _ticker ??= Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted) setState(() => _now = DateTime.now());
       });
@@ -129,9 +130,12 @@ class _LiveShiftTimerCardState extends ConsumerState<LiveShiftTimerCard> {
             CraftButton(
               label: strings.isRu ? 'Старт' : 'Start',
               icon: Icons.timer_outlined,
-              onPressed: () => controller.startShiftTimer(
-                workplaceId: widget.data.settings.activeWorkplaceId,
-              ),
+                onPressed: () => controller.startShiftTimer(
+                  workplaceId:
+                      widget.data.settings.featureModules.multiWorkplaceEnabled
+                      ? widget.data.settings.activeWorkplaceId
+                      : null,
+                ),
             ),
           ],
         ),
@@ -140,14 +144,18 @@ class _LiveShiftTimerCardState extends ConsumerState<LiveShiftTimerCard> {
 
     final workedSeconds = timer.workedSecondsAt(_now);
     final workedHours = workedSeconds / 3600.0;
-    final liveMinor = const FinanceService().earnings(
+    const finance = FinanceService();
+    final timerPayment = timer.workplaceId != null
+        ? finance.paymentForWorkplace(widget.data, timer.workplaceId)
+        : widget.payment;
+    final liveMinor = finance.earnings(
       revenueMinor: 0,
-      payment: widget.payment,
+      payment: timerPayment,
       workedHours: workedHours,
     );
     final pauseSeconds = timer.accumulatedPauseSeconds +
         (timer.isPaused && timer.pausedAt != null
-            ? _now.difference(timer.pausedAt!).inSeconds.clamp(0, 86400)
+            ? _now.difference(timer.pausedAt!).inSeconds.clamp(0, 86400 * 7)
             : 0);
 
     return CraftCard(
@@ -181,6 +189,7 @@ class _LiveShiftTimerCardState extends ConsumerState<LiveShiftTimerCard> {
                   isRussian: strings.isRu,
                 ),
                 hidden: hidden,
+                mask: '•••• ${currency.symbol}',
                 style: Theme.of(context).textTheme.titleSmall?.copyWith(
                   fontWeight: FontWeight.w800,
                   color: scheme.primary,
@@ -192,7 +201,32 @@ class _LiveShiftTimerCardState extends ConsumerState<LiveShiftTimerCard> {
                 visualDensity: VisualDensity.compact,
                 tooltip: strings.timerDiscardLabel,
                 icon: const Icon(Icons.close_rounded, size: 18),
-                onPressed: controller.stopAndClearShiftTimer,
+                onPressed: () async {
+                  final confirmed = await showDialog<bool>(
+                    context: context,
+                    builder: (dCtx) => AlertDialog(
+                      title: Text(strings.timerDiscardLabel),
+                      content: Text(
+                        strings.isRu
+                            ? 'Вы уверены, что хотите сбросить текущий таймер смены без сохранения?'
+                            : 'Are you sure you want to discard the active shift timer without saving?',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(dCtx, false),
+                          child: Text(strings.cancel),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(dCtx, true),
+                          child: Text(strings.isRu ? 'Сбросить' : 'Discard'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (confirmed == true && mounted) {
+                    await controller.stopAndClearShiftTimer();
+                  }
+                },
               ),
             ],
           ),
@@ -252,6 +286,7 @@ class _LiveShiftTimerCardState extends ConsumerState<LiveShiftTimerCard> {
                       timer.startedAt,
                       endNow,
                       breakMins,
+                      timer.workplaceId,
                     );
                   },
                 ),

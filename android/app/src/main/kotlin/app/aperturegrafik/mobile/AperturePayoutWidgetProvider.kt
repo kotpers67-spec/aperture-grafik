@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
 import androidx.annotation.Keep
@@ -24,6 +25,21 @@ class AperturePayoutWidgetProvider : AppWidgetProvider() {
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
         MidnightWidgetRefreshReceiver.scheduleNextMidnight(context)
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        MidnightWidgetRefreshReceiver.cancelIfNoWidgets(context)
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        updateSingleWidget(context, appWidgetManager, appWidgetId)
     }
 
     companion object {
@@ -47,9 +63,16 @@ class AperturePayoutWidgetProvider : AppWidgetProvider() {
                 isDark = snap.isDark,
                 accentColor = snap.accentColor,
             )
+            val (widthDp, heightDp) = WidgetStateStore.resolveWidgetSizeDp(
+                context = context,
+                appWidgetManager = appWidgetManager,
+                appWidgetId = appWidgetId,
+                defaultWidthDp = 320,
+                defaultHeightDp = 152,
+            )
             val bg = WidgetStyleCanvasRenderer.renderBackground(
-                widthDp = 320,
-                heightDp = 152,
+                widthDp = widthDp,
+                heightDp = heightDp,
                 style = snap.style,
                 isDark = snap.isDark,
                 accentColor = snap.accentColor,
@@ -89,30 +112,8 @@ class AperturePayoutWidgetProvider : AppWidgetProvider() {
                     if (snap.isRussian) "Ближайшие аванс и зарплата появятся здесь" else "Upcoming advance & salary will appear here",
                 )
             } else {
-                if (snap.workplaceName.isNotBlank()) {
-                    views.setViewVisibility(R.id.widget_workplace_badge_wrap, View.VISIBLE)
-                    views.setTextViewText(R.id.widget_workplace_badge, snap.workplaceName)
-                    views.setTextColor(R.id.widget_workplace_badge, palette.badgeText)
-                    views.setImageViewBitmap(
-                        R.id.widget_workplace_badge_bg,
-                        WidgetStyleCanvasRenderer.renderRoundedBox(
-                            widthPx = 112,
-                            heightPx = 32,
-                            fillColor = palette.badgeBg,
-                            borderColor = palette.accent,
-                            borderWidthPx = 1.5f,
-                            radiusPx = WidgetStyleCanvasRenderer.boxRadiusFor(snap.style),
-                        ),
-                    )
-                } else {
-                    views.setViewVisibility(R.id.widget_workplace_badge_wrap, View.GONE)
-                }
-
-                val shiftDisplay = snap.shiftLine.ifBlank {
-                    val status = snap.resolvedShiftStatus()
-                    if (snap.shiftTime.isNotBlank()) "$status • ${snap.shiftTime}" else status
-                }
-                views.setTextViewText(R.id.widget_shift_line, shiftDisplay)
+                WidgetStateStore.bindWorkplaceBadge(views, snap, palette)
+                views.setTextViewText(R.id.widget_shift_line, snap.resolvedShiftLine())
 
                 val isScheduleOnly = snap.privacyMode == "scheduleOnly"
                 if (isScheduleOnly) {
@@ -123,6 +124,18 @@ class AperturePayoutWidgetProvider : AppWidgetProvider() {
                     )
                     views.setTextColor(R.id.widget_money_line, palette.mutedText)
                     views.setViewVisibility(R.id.widget_payout_line, View.GONE)
+                } else if (snap.isMonthStale()) {
+                    views.setViewVisibility(R.id.widget_money_line, View.VISIBLE)
+                    views.setTextViewText(
+                        R.id.widget_money_line,
+                        if (snap.isRussian) "Новый месяц — откройте приложение" else "New month — open app",
+                    )
+                    views.setTextColor(R.id.widget_money_line, palette.mutedText)
+                    views.setViewVisibility(R.id.widget_payout_line, View.VISIBLE)
+                    views.setTextViewText(
+                        R.id.widget_payout_line,
+                        if (snap.isRussian) "Откройте приложение для расчёта выплат" else "Open app to refresh payouts",
+                    )
                 } else {
                     val moneyDisplay = snap.moneyLine.ifBlank {
                         if (snap.monthEarnings.isNotBlank()) {

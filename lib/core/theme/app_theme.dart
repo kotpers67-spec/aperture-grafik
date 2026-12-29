@@ -24,7 +24,7 @@ class AppTheme {
         brightness: Brightness.light,
       ),
       AppThemeMode.aperture => const _Palette(
-        seed: Color(0xFFD97706),
+        seed: Color(0xFFB45309),
         surface: Color(0xFFFFFBEB),
         brightness: Brightness.light,
       ),
@@ -34,12 +34,12 @@ class AppTheme {
         brightness: Brightness.dark,
       ),
       AppThemeMode.ocean => const _Palette(
-        seed: Color(0xFF0284C7),
+        seed: Color(0xFF0369A1),
         surface: Color(0xFFF0F9FF),
         brightness: Brightness.light,
       ),
       AppThemeMode.forest => const _Palette(
-        seed: Color(0xFF059669),
+        seed: Color(0xFF047857),
         surface: Color(0xFFF0FDF4),
         brightness: Brightness.light,
       ),
@@ -49,7 +49,7 @@ class AppTheme {
         brightness: Brightness.light,
       ),
       AppThemeMode.sunset => const _Palette(
-        seed: Color(0xFFEA580C),
+        seed: Color(0xFFC2410C),
         surface: Color(0xFFFFF7ED),
         brightness: Brightness.light,
       ),
@@ -162,7 +162,9 @@ class AppTheme {
       brightness: palette.brightness,
       colorScheme: scheme,
       scaffoldBackgroundColor: spec.surfaceCanvas,
-      dividerColor: spec.borderColor.withValues(alpha: isDark ? 0.35 : 0.55),
+      dividerColor:
+          (spec.borderWidth > 0 ? spec.borderColor : scheme.outlineVariant)
+              .withValues(alpha: isDark ? 0.35 : 0.55),
       visualDensity: VisualDensity(
         horizontal: (spec.densityScale - 1.0) * 2.0,
         vertical: (spec.densityScale - 1.0) * 2.0,
@@ -188,14 +190,18 @@ class AppTheme {
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(spec.controlRadius),
           borderSide: BorderSide(
-            color: spec.borderColor,
+            color: spec.borderWidth > 0
+                ? spec.borderColor
+                : scheme.outlineVariant,
             width: spec.borderWidth > 0 ? spec.borderWidth : 1,
           ),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(spec.controlRadius),
           borderSide: BorderSide(
-            color: spec.borderColor,
+            color: spec.borderWidth > 0
+                ? spec.borderColor
+                : scheme.outlineVariant,
             width: spec.borderWidth > 0 ? spec.borderWidth : 1,
           ),
         ),

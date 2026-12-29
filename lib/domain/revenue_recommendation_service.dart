@@ -33,7 +33,7 @@ class RevenueRecommendationService {
   }) {
     final history =
         shifts
-            .where((shift) => shift.revenueMinor > 0)
+            .where((shift) => shift.kind.isWorking && shift.revenueMinor > 0)
             .where((shift) => shift.date.isBefore(_day(targetDate)))
             .toList()
           ..sort((left, right) => left.date.compareTo(right.date));

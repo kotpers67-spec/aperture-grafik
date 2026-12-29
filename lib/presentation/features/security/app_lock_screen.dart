@@ -1,11 +1,14 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/l10n/strings.dart';
 import '../../../core/motion/tactile_physics.dart';
 import '../../../core/security/app_lock_service.dart';
 import '../../../core/theme/style_spec.dart';
+import '../../../domain/models.dart';
 import '../../../shared/widgets/craft_surface.dart';
 
 class AppLockScreen extends StatefulWidget {
@@ -32,7 +35,12 @@ class _AppLockScreenState extends State<AppLockScreen>
   bool _checking = false;
   bool _biometricsAvailable = false;
   String? _errorText;
+  int _lockoutSeconds = 0;
+  Timer? _lockoutTimer;
   late final AnimationController _shakeController;
+
+  Strings get _strings =>
+      Strings(widget.isRussian ? AppLanguage.russian : AppLanguage.english);
 
   @override
   void initState() {
@@ -41,7 +49,53 @@ class _AppLockScreenState extends State<AppLockScreen>
       vsync: this,
       duration: const Duration(milliseconds: 380),
     );
+    _syncLockoutState();
     _initBiometrics();
+  }
+
+  Future<void> _syncLockoutState() async {
+    final remaining = await widget.lockService.lockoutRemaining();
+    if (!mounted) return;
+    if (remaining > Duration.zero) {
+      _startLockoutTimer(remaining);
+    }
+  }
+
+  void _startLockoutTimer(Duration remaining) {
+    _lockoutTimer?.cancel();
+    final initialSeconds = (remaining.inMilliseconds / 1000).ceil();
+    if (initialSeconds <= 0) {
+      setState(() => _lockoutSeconds = 0);
+      return;
+    }
+    setState(() {
+      _lockoutSeconds = initialSeconds;
+      _errorText = _strings.pinLockoutCountdown(initialSeconds);
+    });
+    _lockoutTimer = Timer.periodic(const Duration(seconds: 1), (timer) async {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      final nextRemaining = await widget.lockService.lockoutRemaining();
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      final secs = (nextRemaining.inMilliseconds / 1000).ceil();
+      if (secs <= 0) {
+        timer.cancel();
+        setState(() {
+          _lockoutSeconds = 0;
+          _errorText = null;
+        });
+      } else {
+        setState(() {
+          _lockoutSeconds = secs;
+          _errorText = _strings.pinLockoutCountdown(secs);
+        });
+      }
+    });
   }
 
   Future<void> _initBiometrics() async {
@@ -65,12 +119,13 @@ class _AppLockScreenState extends State<AppLockScreen>
     if (!mounted) return;
     setState(() => _checking = false);
     if (ok) {
+      _lockoutTimer?.cancel();
       widget.onUnlocked();
     }
   }
 
   Future<void> _onDigit(String digit) async {
-    if (_checking || _pin.length >= 4) return;
+    if (_checking || _lockoutSeconds > 0 || _pin.length >= 4) return;
     setState(() {
       _errorText = null;
       _pin += digit;
@@ -80,14 +135,24 @@ class _AppLockScreenState extends State<AppLockScreen>
       final ok = await widget.lockService.verifyPin(_pin);
       if (!mounted) return;
       if (ok) {
+        _lockoutTimer?.cancel();
         widget.onUnlocked();
       } else {
         HapticFeedback.heavyImpact();
+        final lockout = await widget.lockService.lockoutRemaining();
+        if (!mounted) return;
         setState(() {
           _checking = false;
           _pin = '';
-          _errorText = widget.isRussian ? 'Неверный PIN-код' : 'Incorrect PIN';
+          _errorText = lockout > Duration.zero
+              ? _strings.pinLockoutCountdown(
+                  (lockout.inMilliseconds / 1000).ceil(),
+                )
+              : _strings.wrongPinError;
         });
+        if (lockout > Duration.zero) {
+          _startLockoutTimer(lockout);
+        }
         final disableAnimations =
             MediaQuery.maybeDisableAnimationsOf(context) ?? false;
         if (!disableAnimations) {
@@ -98,7 +163,7 @@ class _AppLockScreenState extends State<AppLockScreen>
   }
 
   void _onBackspace() {
-    if (_checking || _pin.isEmpty) return;
+    if (_checking || _lockoutSeconds > 0 || _pin.isEmpty) return;
     setState(() {
       _errorText = null;
       _pin = _pin.substring(0, _pin.length - 1);
@@ -107,6 +172,7 @@ class _AppLockScreenState extends State<AppLockScreen>
 
   @override
   void dispose() {
+    _lockoutTimer?.cancel();
     _shakeController.dispose();
     super.dispose();
   }
@@ -121,78 +187,97 @@ class _AppLockScreenState extends State<AppLockScreen>
       child: Scaffold(
         backgroundColor: Colors.transparent,
         body: SafeArea(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 360),
-              child: Padding(
-                padding: EdgeInsets.all(style.sectionGap),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    CraftCard(
-                      elevated: true,
-                      padding: const EdgeInsets.all(16),
-                      child: Icon(
-                        Icons.lock_outline_rounded,
-                        size: 32,
-                        color: scheme.primary,
-                      ),
-                    ),
-                    SizedBox(height: style.sectionGap),
-                    Text(
-                      widget.isRussian ? 'Введите PIN-код' : 'Enter PIN',
-                      style: theme.textTheme.headlineSmall?.copyWith(
-                        fontWeight: style.headingWeight,
-                        letterSpacing: style.displayTracking,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    SizedBox(
-                      height: 20,
-                      child: Text(
-                        _errorText ??
-                            (widget.isRussian
-                                ? 'Доступ к данным защищён'
-                                : 'Your data is protected'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: _errorText != null
-                              ? scheme.error
-                              : scheme.onSurfaceVariant,
-                          fontWeight: _errorText != null
-                              ? FontWeight.w600
-                              : FontWeight.w400,
+          child: LayoutBuilder(
+            builder: (context, constraints) => SingleChildScrollView(
+              padding: EdgeInsets.all(style.sectionGap),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: math.max(
+                    0.0,
+                    constraints.maxHeight - style.sectionGap * 2,
+                  ),
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 360),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CraftCard(
+                          elevated: true,
+                          padding: const EdgeInsets.all(16),
+                          child: Icon(
+                            Icons.lock_outline_rounded,
+                            size: 32,
+                            color: scheme.primary,
+                          ),
                         ),
-                      ),
+                        SizedBox(height: style.sectionGap),
+                        Text(
+                          widget.isRussian ? 'Введите PIN-код' : 'Enter PIN',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            fontWeight: style.headingWeight,
+                            letterSpacing: style.displayTracking,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 22),
+                          child: Text(
+                            _errorText ??
+                                (widget.isRussian
+                                    ? 'Доступ к данным защищён'
+                                    : 'Your data is protected'),
+                            maxLines: 3,
+                            textAlign: TextAlign.center,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: _errorText != null
+                                  ? scheme.error
+                                  : scheme.onSurfaceVariant,
+                              fontWeight: _errorText != null
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                            ),
+                          ),
+                        ),
+                        SizedBox(height: style.sectionGap),
+                        AnimatedBuilder(
+                          animation: _shakeController,
+                          builder: (context, child) {
+                            final offset =
+                                math.sin(_shakeController.value * math.pi * 4) *
+                                10 *
+                                (1.0 - _shakeController.value);
+                            return Transform.translate(
+                              offset: Offset(offset, 0),
+                              child: child,
+                            );
+                          },
+                          child: _PinDotsRow(
+                            length: _pin.length,
+                            hasError: _errorText != null,
+                          ),
+                        ),
+                        SizedBox(height: style.sectionGap * 1.25),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: _PinPad(
+                            isRussian: widget.isRussian,
+                            digitsEnabled: _lockoutSeconds <= 0 && !_checking,
+                            onDigit: _onDigit,
+                            onBackspace: _onBackspace,
+                            showBiometrics:
+                                widget.biometricsEnabled &&
+                                _biometricsAvailable,
+                            onBiometric: _tryBiometric,
+                          ),
+                        ),
+                      ],
                     ),
-                    SizedBox(height: style.sectionGap),
-                    AnimatedBuilder(
-                      animation: _shakeController,
-                      builder: (context, child) {
-                        final offset =
-                            math.sin(_shakeController.value * math.pi * 4) *
-                            10 *
-                            (1.0 - _shakeController.value);
-                        return Transform.translate(
-                          offset: Offset(offset, 0),
-                          child: child,
-                        );
-                      },
-                      child: _PinDotsRow(
-                        length: _pin.length,
-                        hasError: _errorText != null,
-                      ),
-                    ),
-                    SizedBox(height: style.sectionGap * 1.25),
-                    _PinPad(
-                      onDigit: _onDigit,
-                      onBackspace: _onBackspace,
-                      showBiometrics:
-                          widget.biometricsEnabled && _biometricsAvailable,
-                      onBiometric: _tryBiometric,
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -305,7 +390,7 @@ class _PinSetupDialogState extends State<_PinSetupDialog> {
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 340),
-        child: Padding(
+        child: SingleChildScrollView(
           padding: EdgeInsets.all(style.cardPadding),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -334,8 +419,8 @@ class _PinSetupDialogState extends State<_PinSetupDialog> {
                 ],
               ),
               const SizedBox(height: 4),
-              SizedBox(
-                height: 20,
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 22),
                 child: Text(
                   _error ??
                       (_confirmStep
@@ -345,7 +430,8 @@ class _PinSetupDialogState extends State<_PinSetupDialog> {
                           : (widget.isRussian
                                 ? 'Придумайте 4-значный PIN'
                                 : 'Choose a 4-digit PIN')),
-                  maxLines: 1,
+                  maxLines: 2,
+                  textAlign: TextAlign.center,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: _error != null
@@ -357,10 +443,14 @@ class _PinSetupDialogState extends State<_PinSetupDialog> {
               SizedBox(height: style.elementGap),
               _PinDotsRow(length: _current.length, hasError: _error != null),
               SizedBox(height: style.sectionGap),
-              _PinPad(
-                onDigit: _onDigit,
-                onBackspace: _onBackspace,
-                showBiometrics: false,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: _PinPad(
+                  isRussian: widget.isRussian,
+                  onDigit: _onDigit,
+                  onBackspace: _onBackspace,
+                  showBiometrics: false,
+                ),
               ),
             ],
           ),
@@ -408,15 +498,19 @@ class _PinDotsRow extends StatelessWidget {
 
 class _PinPad extends StatelessWidget {
   const _PinPad({
+    required this.isRussian,
     required this.onDigit,
     required this.onBackspace,
     required this.showBiometrics,
+    this.digitsEnabled = true,
     this.onBiometric,
   });
 
+  final bool isRussian;
   final ValueChanged<String> onDigit;
   final VoidCallback onBackspace;
   final bool showBiometrics;
+  final bool digitsEnabled;
   final VoidCallback? onBiometric;
 
   @override
@@ -428,33 +522,69 @@ class _PinPad extends StatelessWidget {
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            _PadDigitButton(digit: '1', onTap: () => onDigit('1')),
+            _PadDigitButton(
+              digit: '1',
+              enabled: digitsEnabled,
+              onTap: () => onDigit('1'),
+            ),
             const SizedBox(width: gap),
-            _PadDigitButton(digit: '2', onTap: () => onDigit('2')),
+            _PadDigitButton(
+              digit: '2',
+              enabled: digitsEnabled,
+              onTap: () => onDigit('2'),
+            ),
             const SizedBox(width: gap),
-            _PadDigitButton(digit: '3', onTap: () => onDigit('3')),
+            _PadDigitButton(
+              digit: '3',
+              enabled: digitsEnabled,
+              onTap: () => onDigit('3'),
+            ),
           ],
         ),
         const SizedBox(height: gap),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            _PadDigitButton(digit: '4', onTap: () => onDigit('4')),
+            _PadDigitButton(
+              digit: '4',
+              enabled: digitsEnabled,
+              onTap: () => onDigit('4'),
+            ),
             const SizedBox(width: gap),
-            _PadDigitButton(digit: '5', onTap: () => onDigit('5')),
+            _PadDigitButton(
+              digit: '5',
+              enabled: digitsEnabled,
+              onTap: () => onDigit('5'),
+            ),
             const SizedBox(width: gap),
-            _PadDigitButton(digit: '6', onTap: () => onDigit('6')),
+            _PadDigitButton(
+              digit: '6',
+              enabled: digitsEnabled,
+              onTap: () => onDigit('6'),
+            ),
           ],
         ),
         const SizedBox(height: gap),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            _PadDigitButton(digit: '7', onTap: () => onDigit('7')),
+            _PadDigitButton(
+              digit: '7',
+              enabled: digitsEnabled,
+              onTap: () => onDigit('7'),
+            ),
             const SizedBox(width: gap),
-            _PadDigitButton(digit: '8', onTap: () => onDigit('8')),
+            _PadDigitButton(
+              digit: '8',
+              enabled: digitsEnabled,
+              onTap: () => onDigit('8'),
+            ),
             const SizedBox(width: gap),
-            _PadDigitButton(digit: '9', onTap: () => onDigit('9')),
+            _PadDigitButton(
+              digit: '9',
+              enabled: digitsEnabled,
+              onTap: () => onDigit('9'),
+            ),
           ],
         ),
         const SizedBox(height: gap),
@@ -464,16 +594,22 @@ class _PinPad extends StatelessWidget {
             if (showBiometrics)
               _PadActionButton(
                 icon: Icons.fingerprint_rounded,
+                semanticLabel: isRussian ? 'Биометрия' : 'Biometrics',
                 onTap: onBiometric,
               )
             else
               const SizedBox(width: 72, height: 60),
             const SizedBox(width: gap),
-            _PadDigitButton(digit: '0', onTap: () => onDigit('0')),
+            _PadDigitButton(
+              digit: '0',
+              enabled: digitsEnabled,
+              onTap: () => onDigit('0'),
+            ),
             const SizedBox(width: gap),
             _PadActionButton(
               icon: Icons.backspace_outlined,
-              onTap: onBackspace,
+              semanticLabel: isRussian ? 'Удалить' : 'Backspace',
+              onTap: digitsEnabled ? onBackspace : null,
             ),
           ],
         ),
@@ -483,30 +619,44 @@ class _PinPad extends StatelessWidget {
 }
 
 class _PadDigitButton extends StatelessWidget {
-  const _PadDigitButton({required this.digit, required this.onTap});
+  const _PadDigitButton({
+    required this.digit,
+    required this.onTap,
+    this.enabled = true,
+  });
 
   final String digit;
   final VoidCallback onTap;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
     final style = StyleSpec.of(context);
     final theme = Theme.of(context);
-    return SizedBox(
-      width: 72,
-      height: 60,
-      child: TactilePressable(
-        onTap: onTap,
-        enableHaptics: true,
-        borderRadius: BorderRadius.circular(style.controlRadius),
-        child: CraftCard(
-          padding: EdgeInsets.zero,
-          child: Center(
-            child: Text(
-              digit,
-              style: theme.textTheme.headlineSmall?.copyWith(
-                fontWeight: style.headingWeight,
-                fontFeatures: const [FontFeature.tabularFigures()],
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: digit,
+      child: Opacity(
+        opacity: enabled ? 1.0 : 0.45,
+        child: SizedBox(
+          width: 72,
+          height: 60,
+          child: TactilePressable(
+            enabled: enabled,
+            onTap: onTap,
+            enableHaptics: true,
+            borderRadius: BorderRadius.circular(style.controlRadius),
+            child: CraftCard(
+              padding: EdgeInsets.zero,
+              child: Center(
+                child: Text(
+                  digit,
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: style.headingWeight,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
               ),
             ),
           ),
@@ -517,24 +667,34 @@ class _PadDigitButton extends StatelessWidget {
 }
 
 class _PadActionButton extends StatelessWidget {
-  const _PadActionButton({required this.icon, required this.onTap});
+  const _PadActionButton({
+    required this.icon,
+    required this.semanticLabel,
+    required this.onTap,
+  });
 
   final IconData icon;
+  final String semanticLabel;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final style = StyleSpec.of(context);
     final scheme = Theme.of(context).colorScheme;
-    return SizedBox(
-      width: 72,
-      height: 60,
-      child: TactilePressable(
-        onTap: onTap,
-        enableHaptics: true,
-        borderRadius: BorderRadius.circular(style.controlRadius),
-        child: Center(
-          child: Icon(icon, size: 26, color: scheme.onSurface),
+    return Semantics(
+      button: true,
+      enabled: onTap != null,
+      label: semanticLabel,
+      child: SizedBox(
+        width: 72,
+        height: 60,
+        child: TactilePressable(
+          onTap: onTap,
+          enableHaptics: true,
+          borderRadius: BorderRadius.circular(style.controlRadius),
+          child: Center(
+            child: Icon(icon, size: 26, color: scheme.onSurface),
+          ),
         ),
       ),
     );

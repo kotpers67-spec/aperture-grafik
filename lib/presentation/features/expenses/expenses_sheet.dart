@@ -91,10 +91,11 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
     return (minor / 100.0).toStringAsFixed(2);
   }
 
-  int _parseMinor(String raw) {
-    final normalized = raw.trim().replaceAll(' ', '').replaceAll(',', '.');
-    final value = double.tryParse(normalized) ?? 0.0;
-    if (!value.isFinite || value <= 0) return 0;
+  int? _parsePositiveMinor(String raw) {
+    final normalized = raw.replaceAll(RegExp(r'\s+'), '').replaceAll(',', '.');
+    if (normalized.isEmpty) return 0;
+    final value = double.tryParse(normalized);
+    if (value == null || !value.isFinite || value < 0) return null;
     return (value * 100).round();
   }
 
@@ -147,8 +148,9 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
       date = _month;
     }
     final workplaces = state.workplaces.where((w) => !w.archived).toList();
-    String? workplaceId =
-        existing?.workplaceId ?? state.settings.activeWorkplaceId;
+    final multiWp = state.settings.featureModules.multiWorkplaceEnabled;
+    final activeWp = multiWp ? state.settings.activeWorkplaceId : null;
+    String? workplaceId = existing != null ? existing.workplaceId : activeWp;
     if (workplaceId != null && !workplaces.any((w) => w.id == workplaceId)) {
       workplaceId = null;
     }
@@ -176,7 +178,7 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
                 borderRadius: BorderRadius.vertical(
                   top: Radius.circular(style.outerRadius),
                 ),
-                border: style.borderWidth > 0
+                border: style.borderWidth > 0 && style.borderColor.a > 0
                     ? Border.all(
                         color: style.borderColor,
                         width: style.borderWidth,
@@ -266,9 +268,8 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
                               const Duration(days: 365 * 5),
                             ),
                           );
-                          if (picked != null) {
-                            setModalState(() => date = picked);
-                          }
+                          if (!ctx.mounted || picked == null) return;
+                          setModalState(() => date = picked);
                         },
                         child: Row(
                           children: [
@@ -312,6 +313,7 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
                               currentWorkplaceId: workplaceId,
                               isRu: isRu,
                             );
+                            if (!ctx.mounted) return;
                             setModalState(() => workplaceId = picked);
                           },
                           child: Row(
@@ -389,20 +391,20 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
                         icon: Icons.check_rounded,
                         expand: true,
                         onPressed: () async {
-                          final parsed = _parseMinor(amountCtrl.text);
-                          if (parsed <= 0) {
+                          final parsed = _parsePositiveMinor(amountCtrl.text);
+                          if (parsed == null || parsed <= 0) {
                             ScaffoldMessenger.of(ctx).showSnackBar(
                               SnackBar(
                                 content: Text(
                                   isRu
-                                      ? 'Введите сумму больше 0'
-                                      : 'Enter an amount greater than 0',
+                                      ? 'Введите корректную сумму больше 0'
+                                      : 'Enter a valid amount greater than 0',
                                 ),
                               ),
                             );
                             return;
                           }
-                          await ref
+                          final saved = await ref
                               .read(appControllerProvider.notifier)
                               .saveExpense(
                                 id: existing?.id,
@@ -413,7 +415,20 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
                                 workplaceId: workplaceId,
                                 preserveNullWorkplace: true,
                               );
-                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (!ctx.mounted) return;
+                          if (!saved) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  Strings(
+                                    state.settings.language,
+                                  ).saveFailedError,
+                                ),
+                              ),
+                            );
+                            return;
+                          }
+                          Navigator.pop(ctx);
                         },
                       ),
                     ],
@@ -464,8 +479,22 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
       ),
     );
     if (confirmed == true) {
-      await ref.read(appControllerProvider.notifier).deleteExpense(item.id);
-      return true;
+      if (!mounted) return false;
+      final deleted = await ref
+          .read(appControllerProvider.notifier)
+          .deleteExpense(item.id);
+      if (!deleted && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              Strings(
+                isRu ? AppLanguage.russian : AppLanguage.english,
+              ).saveFailedError,
+            ),
+          ),
+        );
+      }
+      return deleted;
     }
     return false;
   }
@@ -487,9 +516,9 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
     var dayOfMonth = existing?.dayOfMonth ?? 1;
     var enabled = existing?.enabled ?? true;
     final workplaces = state.workplaces.where((w) => !w.archived).toList();
-    String? workplaceId = existing != null
-        ? existing.workplaceId
-        : state.settings.activeWorkplaceId;
+    final multiWp = state.settings.featureModules.multiWorkplaceEnabled;
+    final activeWp = multiWp ? state.settings.activeWorkplaceId : null;
+    String? workplaceId = existing != null ? existing.workplaceId : activeWp;
     if (workplaceId != null && !workplaces.any((w) => w.id == workplaceId)) {
       workplaceId = null;
     }
@@ -532,7 +561,7 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
                 borderRadius: BorderRadius.vertical(
                   top: Radius.circular(style.outerRadius),
                 ),
-                border: style.borderWidth > 0
+                border: style.borderWidth > 0 && style.borderColor.a > 0
                     ? Border.all(
                         color: style.borderColor,
                         width: style.borderWidth,
@@ -673,9 +702,8 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
                               selectedValue: dayOfMonth,
                               isRussian: isRu,
                             );
-                            if (picked != null) {
-                              setModalState(() => dayOfMonth = picked);
-                            }
+                            if (!ctx.mounted || picked == null) return;
+                            setModalState(() => dayOfMonth = picked);
                           },
                           child: Row(
                             children: [
@@ -734,6 +762,7 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
                               currentWorkplaceId: workplaceId,
                               isRu: isRu,
                             );
+                            if (!ctx.mounted) return;
                             setModalState(() => workplaceId = picked);
                           },
                           child: Row(
@@ -783,10 +812,20 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
                       const SizedBox(height: 8),
                       Material(
                         type: MaterialType.transparency,
-                        child: SwitchListTile(
+                        child: SwitchListTile.adaptive(
                           contentPadding: EdgeInsets.zero,
                           title: Text(
                             isRu ? 'Правило активно' : 'Rule enabled',
+                            softWrap: true,
+                          ),
+                          subtitle: Text(
+                            isRu
+                                ? 'Автоматически учитывать в расходах'
+                                : 'Automatically include in expenses',
+                            softWrap: true,
+                            style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
                           ),
                           value: enabled,
                           onChanged: (v) => setModalState(() => enabled = v),
@@ -799,20 +838,20 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
                         expand: true,
                         onPressed: () async {
                           final title = titleCtrl.text.trim();
-                          final parsed = _parseMinor(amountCtrl.text);
-                          if (title.isEmpty || parsed <= 0) {
+                          final parsed = _parsePositiveMinor(amountCtrl.text);
+                          if (title.isEmpty || parsed == null || parsed <= 0) {
                             ScaffoldMessenger.of(ctx).showSnackBar(
                               SnackBar(
                                 content: Text(
                                   isRu
-                                      ? 'Введите название и сумму больше 0'
-                                      : 'Enter a title and amount greater than 0',
+                                      ? 'Введите название и корректную сумму больше 0'
+                                      : 'Enter a title and valid amount greater than 0',
                                 ),
                               ),
                             );
                             return;
                           }
-                          await ref
+                          final saved = await ref
                               .read(appControllerProvider.notifier)
                               .saveRecurringExpense(
                                 id: existing?.id,
@@ -824,7 +863,16 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
                                 workplaceId: workplaceId,
                                 enabled: enabled,
                               );
-                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (!ctx.mounted) return;
+                          if (!saved) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              SnackBar(
+                                content: Text(strings.saveFailedError),
+                              ),
+                            );
+                            return;
+                          }
+                          Navigator.pop(ctx);
                         },
                       ),
                     ],
@@ -870,10 +918,22 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
       ),
     );
     if (confirmed == true) {
-      await ref
+      if (!mounted) return false;
+      final deleted = await ref
           .read(appControllerProvider.notifier)
           .deleteRecurringExpense(rule.id);
-      return true;
+      if (!deleted && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              Strings(
+                isRu ? AppLanguage.russian : AppLanguage.english,
+              ).saveFailedError,
+            ),
+          ),
+        );
+      }
+      return deleted;
     }
     return false;
   }
@@ -882,26 +942,55 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
     final now = DateTime.now();
     final currentMonthStart = DateTime(now.year, now.month, 1);
     final selectedMonthStart = DateTime(_month.year, _month.month, 1);
+    final monthLabel = DateFormat(
+      'LLLL yyyy',
+      isRu ? 'ru_RU' : 'en_US',
+    ).format(_month);
+    if (selectedMonthStart.isAfter(currentMonthStart)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isRu
+                  ? 'Нельзя начислить регулярные расходы за будущий месяц ($monthLabel)'
+                  : 'Cannot apply recurring rules for a future month ($monthLabel)',
+            ),
+          ),
+        );
+      }
+      return;
+    }
     final DateTime applyDate;
     if (selectedMonthStart.isBefore(currentMonthStart)) {
       applyDate = DateTime(_month.year, _month.month + 1, 0);
     } else {
       applyDate = now;
     }
-    await ref
+    final applied = await ref
         .read(appControllerProvider.notifier)
         .applyMonthlyRecurringExpenses(applyDate);
-    if (mounted) {
+    if (!mounted) return;
+    if (!applied) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            isRu
-                ? 'Ежемесячные правила применены'
-                : 'Monthly recurring rules applied',
+            Strings(
+              isRu ? AppLanguage.russian : AppLanguage.english,
+            ).saveFailedError,
           ),
         ),
       );
+      return;
     }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          isRu
+              ? 'Ежемесячные правила за $monthLabel применены'
+              : 'Monthly recurring rules applied for $monthLabel',
+        ),
+      ),
+    );
   }
 
   @override
@@ -963,7 +1052,7 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
             borderRadius: BorderRadius.vertical(
               top: Radius.circular(style.outerRadius),
             ),
-            border: style.borderWidth > 0
+            border: style.borderWidth > 0 && style.borderColor.a > 0
                 ? Border.all(
                     color: style.borderColor,
                     width: style.borderWidth,
@@ -1332,7 +1421,7 @@ class _ExpensesSheetBodyState extends ConsumerState<_ExpensesSheetBody> {
                           r.frequency == RecurringExpenseFrequency.monthly,
                     )) ...[
                       CraftButton(
-                        label: strings.recurringApplyNow,
+                        label: '${strings.recurringApplyNow} · $monthTitle',
                         icon: Icons.playlist_add_check_rounded,
                         secondary: true,
                         expand: true,

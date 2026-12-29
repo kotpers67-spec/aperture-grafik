@@ -31,8 +31,9 @@ class ShiftReminderTarget {
       if (raw is! Map<String, dynamic> ||
           raw.length != 5 ||
           raw['kind'] != 'shift_reminder_v1' ||
-          !raw.containsKey('workplace'))
+          !raw.containsKey('workplace')) {
         return null;
+      }
       final date = DateTime.parse(raw['date'] as String);
       final start = DateTime.parse(raw['start'] as String);
       final end = DateTime.parse(raw['end'] as String);
@@ -45,8 +46,9 @@ class ShiftReminderTarget {
           !start.isBefore(DateTime(date.year, date.month, date.day + 1)) ||
           end.isBefore(start) ||
           end.difference(start) > const Duration(days: 1) ||
-          (workplace != null && (workplace.isEmpty || workplace.length > 256)))
+          (workplace != null && (workplace.isEmpty || workplace.length > 256))) {
         return null;
+      }
       return ShiftReminderTarget(
         date: date,
         start: start,
@@ -93,8 +95,9 @@ class ShiftReminderTarget {
         !state.settings.notificationsEnabled ||
         end.isAfter(now) ||
         now.difference(end) > const Duration(days: 4) ||
-        hasRecordedOutcome(state))
+        hasRecordedOutcome(state)) {
       return false;
+    }
     final value = schedule(state);
     const service = ScheduleService();
     return value != null &&

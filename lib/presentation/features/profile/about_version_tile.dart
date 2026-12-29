@@ -51,6 +51,21 @@ class AboutVersionDialog extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           _ReleaseNotes(
+            version: '0.6.8 (33)',
+            changes: isRussian
+                ? const [
+                    'Подключение AQSI по приглашению, импорт данных и отдельный просмотр онлайн/офлайн.',
+                    'Сохранены действия уведомлений о сменах и проверка обновлений.',
+                    'Добровольная диагностика с недельным интервалом и удалением локального ID.',
+                  ]
+                : const [
+                    'AQSI invite sync, import and online/offline views.',
+                    'Preserves shift notification actions and reliable updates.',
+                    'Opt-in diagnostics, weekly feature heartbeat and local ID removal.',
+                  ],
+          ),
+          const SizedBox(height: 14),
+          _ReleaseNotes(
             version: '6.6 (31)',
             changes: isRussian
                 ? const [

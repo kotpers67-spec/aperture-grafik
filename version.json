@@ -1,6 +1,1 @@
-{
-  "changelog": "Fixes false up-to-date reports; alternate update metadata; offline About version with build number and release history.",
-  "version": "v0.6.6",
-  "versionCode": 31,
-  "apkDownloadUrl": "https://github.com/kotpers67-spec/aperture-grafik/releases/download/v0.6.6/aperture-grafik.apk"
-}
+{"version":"v0.6.8","versionCode":33,"changelog":"AQSI invite sync, online/offline separation, preserved shift reminders and resilient updater; opt-in diagnostics.","apkDownloadUrl":"https://github.com/kotpers67-spec/aperture-grafik/releases/download/v0.6.8/aperture-grafik.apk"}

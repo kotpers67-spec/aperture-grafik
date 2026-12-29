@@ -92,8 +92,8 @@ Future<Set<T>?> showCraftMultiSelectorSheet<T>({
   String? subtitle,
   required List<CraftOptionItem<T>> items,
   required Set<T> initialSelected,
-  String applyLabel = 'Применить',
-  String clearLabel = 'Сбросить',
+  String? applyLabel,
+  String? clearLabel,
   bool searchable = false,
   String? searchHint,
   String? selectAllLabel,
@@ -219,8 +219,8 @@ class _CraftMultiSelectorSheet<T> extends StatefulWidget {
     required this.title,
     required this.items,
     required this.initialSelected,
-    required this.applyLabel,
-    required this.clearLabel,
+    this.applyLabel,
+    this.clearLabel,
     this.subtitle,
     this.searchable = false,
     this.searchHint,
@@ -232,8 +232,8 @@ class _CraftMultiSelectorSheet<T> extends StatefulWidget {
   final String? subtitle;
   final List<CraftOptionItem<T>> items;
   final Set<T> initialSelected;
-  final String applyLabel;
-  final String clearLabel;
+  final String? applyLabel;
+  final String? clearLabel;
   final bool searchable;
   final String? searchHint;
   final String? selectAllLabel;
@@ -303,6 +303,11 @@ class _CraftMultiSelectorSheetState<T>
         );
     final selectAllText =
         widget.selectAllLabel ?? (isRu ? 'Выбрать все' : 'Select all');
+    final applyText = widget.applyLabel ?? (isRu ? 'Применить' : 'Apply');
+    final clearText = widget.clearLabel ?? (isRu ? 'Сбросить' : 'Reset');
+    final dividerBorderColor =
+        (spec.borderWidth > 0 ? spec.borderColor : scheme.outlineVariant)
+            .withValues(alpha: 0.7);
 
     return _CraftSelectorSheetShell(
       title: widget.title,
@@ -344,7 +349,7 @@ class _CraftMultiSelectorSheetState<T>
               onTap: _selectAllEnabled,
             ),
             _ActionChipPill(
-              label: widget.clearLabel,
+              label: clearText,
               icon: Icons.layers_clear_rounded,
               active: false,
               enabled: _selected.isNotEmpty,
@@ -397,13 +402,13 @@ class _CraftMultiSelectorSheetState<T>
         decoration: BoxDecoration(
           border: Border(
             top: BorderSide(
-              color: spec.borderColor.withValues(alpha: 0.7),
+              color: dividerBorderColor,
               width: spec.borderWidth > 0 ? spec.borderWidth : 1,
             ),
           ),
         ),
         child: CraftButton(
-          label: widget.applyLabel,
+          label: applyText,
           icon: Icons.check_rounded,
           expand: true,
           onPressed: () => Navigator.of(context).pop(Set<T>.from(_selected)),
@@ -451,6 +456,9 @@ class _CraftSelectorSheetShell extends StatelessWidget {
     final topRadius = Radius.circular(spec.outerRadius);
     final sheetRadius = BorderRadius.vertical(top: topRadius);
     final closeLabel = isRussian ? 'Закрыть' : 'Close';
+    final shellBorderColor = spec.borderWidth > 0
+        ? spec.borderColor
+        : scheme.outlineVariant;
 
     Widget sheet = Container(
       constraints: BoxConstraints(maxHeight: screenHeight * 0.86),
@@ -459,15 +467,15 @@ class _CraftSelectorSheetShell extends StatelessWidget {
         borderRadius: sheetRadius,
         border: Border(
           top: BorderSide(
-            color: spec.borderColor,
+            color: shellBorderColor,
             width: spec.borderWidth > 0 ? spec.borderWidth : 1,
           ),
           left: BorderSide(
-            color: spec.borderColor,
+            color: shellBorderColor,
             width: spec.borderWidth > 0 ? spec.borderWidth : 1,
           ),
           right: BorderSide(
-            color: spec.borderColor,
+            color: shellBorderColor,
             width: spec.borderWidth > 0 ? spec.borderWidth : 1,
           ),
         ),
@@ -611,13 +619,17 @@ class _CraftSearchField extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final radius = BorderRadius.circular(spec.controlRadius);
 
+    final borderColor = spec.borderWidth > 0
+        ? spec.borderColor
+        : scheme.outlineVariant;
+
     return Container(
       constraints: const BoxConstraints(minHeight: 48),
       decoration: BoxDecoration(
         color: spec.surfaceElevated,
         borderRadius: radius,
         border: Border.all(
-          color: spec.borderColor,
+          color: borderColor,
           width: spec.borderWidth > 0 ? spec.borderWidth : 1,
         ),
       ),
@@ -632,6 +644,7 @@ class _CraftSearchField extends StatelessWidget {
               fontFeatures: spec.numericFeatures,
             ),
             decoration: InputDecoration(
+              filled: false,
               hintText: hint,
               hintStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
                 color: scheme.onSurfaceVariant,
@@ -649,6 +662,11 @@ class _CraftSearchField extends StatelessWidget {
                     )
                   : null,
               border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              disabledBorder: InputBorder.none,
+              errorBorder: InputBorder.none,
+              focusedErrorBorder: InputBorder.none,
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 12,
                 vertical: 13,
@@ -736,8 +754,11 @@ class _ActionChipPill extends StatelessWidget {
     final bg = active
         ? scheme.primary.withValues(alpha: 0.14)
         : spec.surfaceElevated;
+    final baseBorder = spec.borderWidth > 0
+        ? spec.borderColor
+        : scheme.outlineVariant;
     final fg = active ? scheme.primary : scheme.onSurface;
-    final borderColor = active ? scheme.primary : spec.borderColor;
+    final borderColor = active ? scheme.primary : baseBorder;
 
     return Semantics(
       button: true,
@@ -812,7 +833,10 @@ class _CraftOptionRow<T> extends StatelessWidget {
             spec.surfaceElevated,
           )
         : spec.surfaceCard;
-    final borderColor = selected ? accent : spec.borderColor;
+    final baseBorder = spec.borderWidth > 0
+        ? spec.borderColor
+        : scheme.outlineVariant;
+    final borderColor = selected ? accent : baseBorder;
 
     return Semantics(
       button: true,
@@ -931,6 +955,10 @@ class _CraftOptionLeading<T> extends StatelessWidget {
       math.max(4.0, spec.innerRadius(10).clamp(4.0, 14.0)),
     );
 
+    final baseBorder = spec.borderWidth > 0
+        ? spec.borderColor
+        : scheme.outlineVariant;
+
     if (item.leading != null) {
       return ConstrainedBox(
         constraints: BoxConstraints(
@@ -953,7 +981,7 @@ class _CraftOptionLeading<T> extends StatelessWidget {
           border: Border.all(
             color: selected
                 ? accent.withValues(alpha: 0.65)
-                : spec.borderColor.withValues(alpha: 0.6),
+                : baseBorder.withValues(alpha: 0.6),
             width: 1,
           ),
         ),
@@ -972,7 +1000,7 @@ class _CraftOptionLeading<T> extends StatelessWidget {
         decoration: BoxDecoration(
           color: spec.surfaceElevated,
           borderRadius: innerR,
-          border: Border.all(color: spec.borderColor, width: 1),
+          border: Border.all(color: baseBorder, width: 1),
         ),
         child: Container(
           width: size * 0.56,
@@ -1005,7 +1033,7 @@ class _CraftOptionLeading<T> extends StatelessWidget {
             : spec.surfaceElevated,
         borderRadius: innerR,
         border: Border.all(
-          color: selected ? accent : spec.borderColor,
+          color: selected ? accent : baseBorder,
           width: 1,
         ),
       ),
@@ -1040,6 +1068,10 @@ class _SelectionIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final spec = StyleSpec.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final baseBorder = spec.borderWidth > 0
+        ? spec.borderColor
+        : scheme.outlineVariant;
     final disableAnimations =
         MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final duration = disableAnimations
@@ -1059,7 +1091,7 @@ class _SelectionIndicator extends StatelessWidget {
           color: selected ? accent : spec.surfaceElevated,
           borderRadius: boxRadius,
           border: Border.all(
-            color: selected ? accent : spec.borderColor,
+            color: selected ? accent : baseBorder,
             width: selected ? 1.5 : (spec.borderWidth > 0 ? spec.borderWidth : 1),
           ),
         ),
@@ -1264,7 +1296,10 @@ class _InlineGridTile<T> extends StatelessWidget {
             spec.surfaceElevated,
           )
         : spec.surfaceCard;
-    final borderColor = selected ? accent : spec.borderColor;
+    final baseBorder = spec.borderWidth > 0
+        ? spec.borderColor
+        : scheme.outlineVariant;
+    final borderColor = selected ? accent : baseBorder;
     final pad = compact
         ? const EdgeInsets.symmetric(horizontal: 10, vertical: 10)
         : const EdgeInsets.symmetric(horizontal: 12, vertical: 12);
@@ -1544,11 +1579,14 @@ class _DayCell extends StatelessWidget {
     final fg = selected
         ? _contrastOn(accent)
         : (isWeekend ? scheme.tertiary : scheme.onSurface);
+    final baseBorder = spec.borderWidth > 0
+        ? spec.borderColor
+        : scheme.outlineVariant;
     final borderColor = selected
         ? accent
         : (isWeekend
               ? scheme.tertiary.withValues(alpha: 0.35)
-              : spec.borderColor);
+              : baseBorder);
 
     return Semantics(
       button: true,

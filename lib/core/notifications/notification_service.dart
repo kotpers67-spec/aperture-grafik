@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tz;
@@ -73,8 +75,9 @@ class NotificationService {
     if (action != null &&
         action.isNotEmpty &&
         action != workedActionId &&
-        action != dayOffActionId)
+        action != dayOffActionId) {
       return;
+    }
     pendingShiftAction.value = ShiftReminderAction(
       target,
       action == dayOffActionId,
@@ -84,6 +87,7 @@ class NotificationService {
   static const FinanceService _finance = FinanceService();
 
   bool _initialized = false;
+  bool _tzInitialized = false;
   Future<void> _scheduleTail = Future<void>.value();
   int _scheduleGeneration = 0;
 
@@ -202,13 +206,24 @@ class NotificationService {
     return tz.getLocation('Europe/Moscow');
   }
 
+  void refreshLocalTimezone() {
+    try {
+      if (!_tzInitialized) {
+        tz.initializeTimeZones();
+        _tzInitialized = true;
+      }
+      tz.setLocalLocation(_resolveDeviceLocation());
+    } catch (_) {}
+  }
+
   Future<void> initialize() async {
     try {
-      tz.initializeTimeZones();
-      tz.setLocalLocation(_resolveDeviceLocation());
+      refreshLocalTimezone();
       await _plugin.initialize(
         const InitializationSettings(
-          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+          android: AndroidInitializationSettings(
+            '@drawable/ic_launcher_monochrome_swiss',
+          ),
         ),
         onDidReceiveNotificationResponse: _receiveResponse,
       );
@@ -232,6 +247,7 @@ class NotificationService {
     final generation = ++_scheduleGeneration;
     final op = _scheduleTail.then((_) async {
       if (!_initialized || generation != _scheduleGeneration) return;
+      refreshLocalTimezone();
       await scheduleNextEndReminder(state, generation: generation);
       if (generation != _scheduleGeneration) return;
       await schedulePayoutReminders(state, generation: generation);
@@ -270,6 +286,8 @@ class NotificationService {
     AppState state, {
     int? generation,
   }) async {
+    if (!_initialized) return;
+    refreshLocalTimezone();
     await _cancelShiftReminders();
     if (generation != null && generation != _scheduleGeneration) return;
     if (!state.settings.notificationsEnabled) return;
@@ -286,7 +304,8 @@ class NotificationService {
     final label = workplace == null ? dateLabel : '$dateLabel · $workplace';
 
     final isRussian = state.settings.language == AppLanguage.russian;
-    if (target.isAfter(now)) {
+    final nowBeforeEnd = DateTime.now();
+    if (target.isAfter(nowBeforeEnd)) {
       await _safeZonedSchedule(
         _endNotificationId,
         isRussian ? 'Смена закончилась · $label' : 'Shift has ended · $label',
@@ -299,11 +318,16 @@ class NotificationService {
       );
     }
 
-    final firstReminder = target.isAfter(now)
+    final scheduleNow = DateTime.now();
+    final firstReminder = target.isAfter(scheduleNow)
         ? target.add(const Duration(minutes: 30))
-        : nextHalfHourAfter(now);
+        : nextHalfHourAfter(scheduleNow);
     for (var index = 0; index < _repeatReminderCount; index++) {
       if (generation != null && generation != _scheduleGeneration) return;
+      final scheduledAt = firstReminder.add(Duration(minutes: 30 * index));
+      if (!scheduledAt.isAfter(DateTime.now())) {
+        continue;
+      }
       await _safeZonedSchedule(
         _firstRepeatNotificationId + index,
         isRussian
@@ -329,6 +353,8 @@ class NotificationService {
     AppState state, {
     int? generation,
   }) async {
+    if (!_initialized) return;
+    refreshLocalTimezone();
     await _cancelPayoutReminders();
     if (generation != null && generation != _scheduleGeneration) return;
     if (!state.settings.notificationsEnabled ||
@@ -347,6 +373,7 @@ class NotificationService {
     for (var i = 0; i < events.length && i < _maxPayoutReminderCount; i++) {
       if (generation != null && generation != _scheduleGeneration) return;
       final event = events[i];
+      if (!event.triggerTime.isAfter(DateTime.now())) continue;
       final title = _eventTitle(event, isRussian);
       final body = _eventBody(event, isRussian, i);
 
@@ -398,16 +425,6 @@ class NotificationService {
     ];
   }
 
-  static DateTime? _parsePeriodMonthIso(String? iso) {
-    if (iso == null || iso.length < 7) return null;
-    final parts = iso.split('-');
-    if (parts.length < 2) return null;
-    final year = int.tryParse(parts[0]);
-    final month = int.tryParse(parts[1]);
-    if (year == null || month == null || month < 1 || month > 12) return null;
-    return DateTime(year, month, 1);
-  }
-
   static DateTime _adjustWeekendPayout(DateTime date, bool shiftWeekend) {
     if (!shiftWeekend) return date;
     if (date.weekday == DateTime.saturday) {
@@ -419,6 +436,11 @@ class NotificationService {
     return date;
   }
 
+  static int _calendarDaysBetween(DateTime from, DateTime to) =>
+      DateTime.utc(to.year, to.month, to.day)
+          .difference(DateTime.utc(from.year, from.month, from.day))
+          .inDays;
+
   static bool hasRecordedPayout(
     AppState state,
     PayoutKind kind,
@@ -427,26 +449,10 @@ class NotificationService {
     String? workplaceId,
   }) {
     final payment = _finance.paymentForWorkplace(state, workplaceId);
-    final advanceDay = payment.advanceDay;
-    final salaryDay = payment.salaryDay;
-    final isLateMonthAdvance = advanceDay > salaryDay;
     return state.payouts.any((p) {
       if (workplaceId != null && p.workplaceId != workplaceId) return false;
       if (p.kind != kind) return false;
-      final explicitMonth = _parsePeriodMonthIso(p.periodMonthIso);
-      final accrual =
-          explicitMonth ??
-          (kind == PayoutKind.advance
-              ? _finance.advanceAccrualMonth(
-                  p.date,
-                  advanceDay: advanceDay,
-                  salaryDay: salaryDay,
-                )
-              : DateTime(
-                  p.date.year,
-                  p.date.month - (isLateMonthAdvance ? 1 : 0),
-                  1,
-                ));
+      final accrual = _finance.payoutAccrualMonthFor(p, payment);
       return accrual.year == year && accrual.month == month;
     });
   }
@@ -501,7 +507,11 @@ class NotificationService {
     }
 
     for (var dayOffset = 1; dayOffset <= 4; dayOffset++) {
-      final followUpDate = payoutDate.add(Duration(days: dayOffset));
+      final followUpDate = DateTime(
+        payoutDate.year,
+        payoutDate.month,
+        payoutDate.day + dayOffset,
+      );
       final followUpTrigger = DateTime(
         followUpDate.year,
         followUpDate.month,
@@ -510,7 +520,7 @@ class NotificationService {
         0,
       );
       if (followUpTrigger.isAfter(now) &&
-          followUpTrigger.difference(today).inDays <= 180) {
+          _calendarDaysBetween(today, followUpDate) <= 180) {
         results.add(
           PayoutNotificationEvent(
             kind: kind,
@@ -595,15 +605,23 @@ class NotificationService {
               ? payment.salaryDay
               : DateTime.friday;
           final daysBack = (today.weekday - targetWeekday) % 7;
-          final base = today.subtract(Duration(days: daysBack));
+          final base = DateTime(today.year, today.month, today.day - daysBack);
           for (var w = -1; w <= 8; w++) {
-            final logical = base.add(Duration(days: w * 7));
+            final logical = DateTime(base.year, base.month, base.day + w * 7);
             final payoutDate = _adjustWeekendPayout(
               logical,
               payment.shiftWeekendPayout,
             );
-            final winStart = logical.subtract(const Duration(days: 3));
-            final winEnd = logical.add(const Duration(days: 3));
+            final winStart = DateTime(
+              logical.year,
+              logical.month,
+              logical.day - 3,
+            );
+            final winEnd = DateTime(
+              logical.year,
+              logical.month,
+              logical.day + 3,
+            );
             final closed = state.payouts.any((p) {
               if (wpId != null && p.workplaceId != wpId) return false;
               final pd = DateTime(p.date.year, p.date.month, p.date.day);
@@ -626,17 +644,29 @@ class NotificationService {
             scope.schedule.anchorDate.month,
             scope.schedule.anchorDate.day,
           );
-          final diff = today.difference(anchor).inDays;
+          final diff = _calendarDaysBetween(anchor, today);
           final startStep = diff > 0 ? (diff ~/ 14) : 1;
           for (var step = startStep; step <= startStep + 5; step++) {
             if (step < 1) continue;
-            final logical = anchor.add(Duration(days: step * 14));
+            final logical = DateTime(
+              anchor.year,
+              anchor.month,
+              anchor.day + step * 14,
+            );
             final payoutDate = _adjustWeekendPayout(
               logical,
               payment.shiftWeekendPayout,
             );
-            final winStart = logical.subtract(const Duration(days: 6));
-            final winEnd = logical.add(const Duration(days: 6));
+            final winStart = DateTime(
+              logical.year,
+              logical.month,
+              logical.day - 6,
+            );
+            final winEnd = DateTime(
+              logical.year,
+              logical.month,
+              logical.day + 6,
+            );
             final closed = state.payouts.any((p) {
               if (wpId != null && p.workplaceId != wpId) return false;
               final pd = DateTime(p.date.year, p.date.month, p.date.day);
@@ -769,26 +799,34 @@ class NotificationService {
   }
 
   Future<void> _cancelShiftReminders() async {
+    if (!_initialized) return;
     for (
       var id = _endNotificationId;
       id < _firstRepeatNotificationId + _repeatReminderCount;
       id++
     ) {
-      await _plugin.cancel(id);
+      try {
+        await _plugin.cancel(id);
+      } catch (_) {}
     }
   }
 
   Future<void> _cancelPayoutReminders() async {
+    if (!_initialized) return;
     for (
       var id = _firstPayoutNotificationId;
       id < _firstPayoutNotificationId + _maxPayoutReminderCount;
       id++
     ) {
-      await _plugin.cancel(id);
+      try {
+        await _plugin.cancel(id);
+      } catch (_) {}
     }
   }
 
   @visibleForTesting
+  DateTime? nextIncompleteShiftEndForTest(AppState state, DateTime now) => nextIncompleteShift(state, now)?.end;
+
   static ShiftReminderTarget? nextIncompleteShift(
     AppState state,
     DateTime now,
@@ -808,8 +846,9 @@ class NotificationService {
           workplaceId: scope.workplaceId,
         );
         if (reminder.schedule(state) == null ||
-            reminder.hasRecordedOutcome(state))
+            reminder.hasRecordedOutcome(state)) {
           continue;
+        }
         if (!reminder.end.isAfter(now)) {
           if (earliestPast == null || reminder.end.isBefore(earliestPast.end)) {
             earliestPast = reminder;
@@ -871,6 +910,7 @@ class NotificationService {
     required String etaText,
     required bool isRussian,
   }) async {
+    if (!_initialized) return;
     final title = isRussian ? 'Загрузка обновления' : 'Downloading update';
     final body = isRussian
         ? '$percent% · Осталось: $etaText'
@@ -894,14 +934,20 @@ class NotificationService {
       ),
     );
 
-    await _plugin.show(_downloadNotificationId, title, body, details);
+    try {
+      await _plugin.show(_downloadNotificationId, title, body, details);
+    } catch (_) {}
   }
 
-  Future<void> showDownloadCompleted({required bool isRussian}) async {
+  Future<void> showDownloadCompleted({
+    required bool isRussian,
+    String? apkPath,
+  }) async {
+    if (!_initialized) return;
     final title = isRussian ? 'Обновление загружено' : 'Update downloaded';
     final body = isRussian
-        ? 'Нажмите для завершения установки 🚀'
-        : 'Tap to complete installation 🚀';
+        ? 'Откройте приложение для установки'
+        : 'Open the app to install';
 
     final details = NotificationDetails(
       android: AndroidNotificationDetails(
@@ -916,10 +962,20 @@ class NotificationService {
       ),
     );
 
-    await _plugin.show(_downloadNotificationId, title, body, details);
+    try {
+      await _plugin.show(
+        _downloadNotificationId,
+        title,
+        body,
+        details,
+      );
+    } catch (_) {}
   }
 
   Future<void> cancelDownloadNotification() async {
-    await _plugin.cancel(_downloadNotificationId);
+    if (!_initialized) return;
+    try {
+      await _plugin.cancel(_downloadNotificationId);
+    } catch (_) {}
   }
 }

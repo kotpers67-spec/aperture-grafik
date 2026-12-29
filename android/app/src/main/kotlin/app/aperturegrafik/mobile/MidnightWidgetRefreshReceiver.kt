@@ -12,8 +12,9 @@ import java.util.Calendar
 @Keep
 class MidnightWidgetRefreshReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        WidgetStateStore.updateAllWidgets(context.applicationContext)
-        scheduleNextMidnight(context.applicationContext)
+        val appContext = context.applicationContext
+        WidgetStateStore.updateAllWidgets(appContext)
+        scheduleNextMidnight(appContext)
     }
 
     companion object {
@@ -22,6 +23,7 @@ class MidnightWidgetRefreshReceiver : BroadcastReceiver() {
 
         fun scheduleNextMidnight(context: Context) {
             if (!WidgetStateStore.hasAnyPinnedWidgets(context)) {
+                cancelMidnightAlarm(context)
                 return
             }
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
@@ -82,6 +84,27 @@ class MidnightWidgetRefreshReceiver : BroadcastReceiver() {
                     alarmManager.set(AlarmManager.RTC_WAKEUP, nextMidnight, pendingIntent)
                 }
             }
+        }
+
+        fun cancelIfNoWidgets(context: Context) {
+            if (!WidgetStateStore.hasAnyPinnedWidgets(context)) {
+                cancelMidnightAlarm(context)
+            }
+        }
+
+        fun cancelMidnightAlarm(context: Context) {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val intent = Intent(context, MidnightWidgetRefreshReceiver::class.java).apply {
+                action = ACTION_MIDNIGHT_REFRESH
+            }
+            val pendingIntent = PendingIntent.getBroadcast(
+                context,
+                REQUEST_CODE,
+                intent,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+            ) ?: return
+            alarmManager.cancel(pendingIntent)
+            pendingIntent.cancel()
         }
     }
 }

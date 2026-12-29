@@ -288,11 +288,21 @@ class _Token {
   final double? numberValue;
 }
 
+class _ParenFrame {
+  _ParenFrame({this.funcName, this.startIndex = 0});
+
+  final String? funcName;
+  final int startIndex;
+  bool? cachedHasSpacedComma;
+  int? cachedTotalCommas;
+}
+
 class _Tokenizer {
   _Tokenizer(this.source);
 
   final String source;
   int _pos = 0;
+  final List<_ParenFrame> _parenStack = <_ParenFrame>[];
 
   List<_Token> tokenize() {
     final tokens = <_Token>[];
@@ -305,7 +315,9 @@ class _Tokenizer {
 
       final start = _pos;
       if (_isDigit(ch) ||
-          (ch == '.' && _pos + 1 < source.length && _isDigit(source[_pos + 1]))) {
+          ((ch == '.' || (ch == ',' && _shouldTreatCommaAsDecimal(start))) &&
+              _pos + 1 < source.length &&
+              _isDigit(source[_pos + 1]))) {
         tokens.add(_readNumber(start));
         continue;
       }
@@ -349,9 +361,17 @@ class _Tokenizer {
           tokens.add(_Token(_TokenType.bang, '!', start));
           _pos++;
         case '(':
+          final prevFunc =
+              tokens.isNotEmpty && tokens.last.type == _TokenType.identifier
+              ? tokens.last.lexeme
+              : null;
+          _parenStack.add(_ParenFrame(funcName: prevFunc, startIndex: start));
           tokens.add(_Token(_TokenType.lParen, '(', start));
           _pos++;
         case ')':
+          if (_parenStack.isNotEmpty) {
+            _parenStack.removeLast();
+          }
           tokens.add(_Token(_TokenType.rParen, ')', start));
           _pos++;
         case ',':
@@ -402,30 +422,97 @@ class _Tokenizer {
     return false;
   }
 
+  bool _shouldTreatCommaAsDecimal(int commaPos) {
+    if (commaPos + 1 >= source.length || !_isDigit(source[commaPos + 1])) {
+      return false;
+    }
+    if (commaPos == 0 || (!_isDigit(source[commaPos - 1]) && _parenStack.isNotEmpty)) {
+      // Allow leading ',5' only outside multi-arg calls when directly preceded by whitespace/op.
+      if (commaPos > 0 && _isIdentPart(source[commaPos - 1])) {
+        return false;
+      }
+    }
+    _ParenFrame? activeFunc;
+    for (var i = _parenStack.length - 1; i >= 0; i--) {
+      if (_parenStack[i].funcName != null) {
+        activeFunc = _parenStack[i];
+        break;
+      }
+    }
+    if (activeFunc == null) return true;
+    final fn = activeFunc.funcName!;
+    if (fn == 'round' || fn == 'floor' || fn == 'ceil' || fn == 'abs') {
+      return true;
+    }
+    if (commaPos > 0 && !_isDigit(source[commaPos - 1])) {
+      return false;
+    }
+    // Check sibling commas inside this function call to distinguish
+    // `if(a, 0,05, 0,03)` from `max(10,20)`.
+    if (activeFunc.cachedHasSpacedComma == null) {
+      var depth = 0;
+      var hasSpaced = false;
+      var total = 0;
+      for (var i = activeFunc.startIndex + 1; i < source.length; i++) {
+        final c = source[i];
+        if (c == '(') {
+          depth++;
+        } else if (c == ')') {
+          if (depth == 0) break;
+          depth--;
+        } else if (c == ',' && depth == 0) {
+          total++;
+          final nextWhitespace =
+              i + 1 < source.length && source[i + 1] == ' ';
+          final prevWhitespace = i > 0 && source[i - 1] == ' ';
+          final nextNonDigit =
+              i + 1 < source.length && !_isDigit(source[i + 1]);
+          final prevNonDigit = i > 0 && !_isDigit(source[i - 1]);
+          if (nextWhitespace || prevWhitespace || nextNonDigit || prevNonDigit) {
+            hasSpaced = true;
+          }
+        }
+      }
+      activeFunc.cachedHasSpacedComma = hasSpaced;
+      activeFunc.cachedTotalCommas = total;
+    }
+    if (activeFunc.cachedHasSpacedComma!) {
+      return true;
+    }
+    if ((fn == 'if' || fn == 'clamp') && (activeFunc.cachedTotalCommas ?? 0) > 2) {
+      return true;
+    }
+    return false;
+  }
+
   _Token _readNumber(int start) {
     var hasDot = false;
+    final buffer = StringBuffer();
     while (_pos < source.length) {
       final ch = source[_pos];
       if (_isDigit(ch)) {
+        buffer.write(ch);
         _pos++;
-      } else if (ch == '.') {
+      } else if (ch == '.' ||
+          (ch == ',' && _shouldTreatCommaAsDecimal(_pos))) {
         if (hasDot) {
           throw _FormulaSyntaxException(
-            messageRu: 'Лишняя точка в числе',
-            messageEn: 'Unexpected decimal point in number',
+            messageRu: 'Лишний десятичный разделитель в числе',
+            messageEn: 'Unexpected decimal separator in number',
             offset: _pos,
           );
         }
         hasDot = true;
+        buffer.write('.');
         _pos++;
       } else {
         break;
       }
     }
-    final lexeme = source.substring(start, _pos);
+    final lexeme = buffer.toString();
     if (lexeme.endsWith('.')) {
       throw _FormulaSyntaxException(
-        messageRu: 'Ожидалась цифра после точки в "$lexeme"',
+        messageRu: 'Ожидалась цифра после разделителя в "$lexeme"',
         messageEn: 'Expected digit after decimal point in "$lexeme"',
         offset: _pos - 1,
       );
@@ -835,7 +922,7 @@ enum _BinaryOp {
 
 class _BinaryNode extends _AstNode {
   _BinaryNode(this.op, this.left, this.right)
-      : depth = 1 + math.max(left.depth, right.depth);
+      : depth = math.max(left.depth, right.depth);
 
   final _BinaryOp op;
   final _AstNode left;
@@ -859,6 +946,7 @@ class _BinaryNode extends _AstNode {
 
     final a = _sanitize(left.eval(ctx));
     final b = _sanitize(right.eval(ctx));
+    final eqTolerance = 1e-12 * math.max(1.0, math.max(a.abs(), b.abs()));
     return switch (op) {
       _BinaryOp.add => _sanitize(a + b),
       _BinaryOp.sub => _sanitize(a - b),
@@ -869,8 +957,8 @@ class _BinaryNode extends _AstNode {
       _BinaryOp.gte => a >= b ? 1.0 : 0.0,
       _BinaryOp.lt => a < b ? 1.0 : 0.0,
       _BinaryOp.lte => a <= b ? 1.0 : 0.0,
-      _BinaryOp.eq => (a - b).abs() <= 1e-9 ? 1.0 : 0.0,
-      _BinaryOp.neq => (a - b).abs() > 1e-9 ? 1.0 : 0.0,
+      _BinaryOp.eq => (a - b).abs() <= eqTolerance ? 1.0 : 0.0,
+      _BinaryOp.neq => (a - b).abs() > eqTolerance ? 1.0 : 0.0,
       _BinaryOp.and || _BinaryOp.or => 0.0,
     };
   }

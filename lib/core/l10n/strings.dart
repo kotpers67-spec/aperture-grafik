@@ -552,4 +552,116 @@ class Strings {
   String nextTierProgressText(double percent, String remaining) => isRu
       ? 'До ${percent.toStringAsFixed(1)}% осталось $remaining'
       : '$remaining left to ${percent.toStringAsFixed(1)}%';
+
+  String ordinalDay(int day) {
+    if (isRu) return '$day-го';
+    final mod100 = day % 100;
+    if (mod100 >= 11 && mod100 <= 13) return '${day}th';
+    return switch (day % 10) {
+      1 => '${day}st',
+      2 => '${day}nd',
+      3 => '${day}rd',
+      _ => '${day}th',
+    };
+  }
+
+  // --- AQSI Online Sync & Offline/Online Separation ---
+  String get aqsiSyncTitle =>
+      isRu ? 'Онлайн-кабинет AQSI' : 'AQSI Online Sync';
+  String get aqsiSyncSubtitle => isRu
+      ? 'Синхронизация смен и начислений по ссылке'
+      : 'Sync shifts and earnings via invite link';
+  String get aqsiInviteUrlLabel =>
+      isRu ? 'Ссылка-приглашение AQSI' : 'AQSI invite URL';
+  String get aqsiInviteUrlHint => 'https://example.com/#invite=...';
+  String get aqsiPasteFromClipboard => isRu ? 'Вставить' : 'Paste';
+  String get aqsiConnectAndSync =>
+      isRu ? 'Подключить и синхронизировать' : 'Connect & sync';
+  String get aqsiSyncNow => isRu ? 'Обновить сейчас' : 'Sync now';
+  String get aqsiAutoSyncOnLaunch =>
+      isRu ? 'Автообновление при запуске' : 'Auto-sync on launch';
+  String get aqsiWorkplaceTargetLabel =>
+      isRu ? 'Точка для онлайн-смен' : 'Workplace for online shifts';
+  String get aqsiManualJsonTitle =>
+      isRu ? 'Импорт JSON вручную' : 'Manual JSON import';
+  String get aqsiManualJsonHint =>
+      isRu ? 'Вставьте JSON-ответ /me' : 'Paste /me JSON response';
+  String get aqsiManualImportAction =>
+      isRu ? 'Импортировать JSON' : 'Import JSON';
+  String get aqsiDisconnect => isRu ? 'Отключить AQSI' : 'Disconnect AQSI';
+  String get aqsiDisconnectTitle =>
+      isRu ? 'Отключить онлайн-кабинет AQSI?' : 'Disconnect AQSI Online Sync?';
+  String get aqsiDisconnectDesc => isRu
+      ? 'Ваши офлайн-смены всегда сохраняются. Что сделать с загруженными онлайн-сменами?'
+      : 'Your offline shifts are always preserved. What should happen to synced online shifts?';
+  String get aqsiDisconnectKeepOnline =>
+      isRu ? 'Отключить, оставить смены' : 'Disconnect & keep shifts';
+  String get aqsiDisconnectRemoveOnline =>
+      isRu ? 'Отключить и удалить онлайн-смены' : 'Disconnect & remove online shifts';
+  String get aqsiConnectedStatus => isRu ? 'Подключено' : 'Connected';
+  String get aqsiNotConnectedStatus => isRu ? 'Не подключено' : 'Not connected';
+  String get aqsiStaleBadge => isRu ? 'Устарело' : 'Stale';
+  String get aqsiDemoBadge => isRu ? 'Демо' : 'Demo';
+  String aqsiLastSyncLabel(String formatted) =>
+      isRu ? 'Обновлено: $formatted' : 'Last sync: $formatted';
+  String get aqsiInvalidInviteError => isRu
+      ? 'Укажите корректную HTTPS-ссылку с параметром #invite='
+      : 'Enter a valid HTTPS URL with #invite=';
+  String get aqsiSessionExpiredError => isRu
+      ? 'Сессия AQSI истекла — подключите новую ссылку-приглашение'
+      : 'AQSI session expired — reconnect using a new invite link';
+
+  String get dataSeparationTitle => isRu
+      ? 'Разделение данных (Офлайн / Онлайн)'
+      : 'Data separation (Offline / Online)';
+  String get dataVisibilityAll => isRu ? 'Все данные' : 'All data';
+  String get dataVisibilityAllShort => isRu ? 'Все' : 'All';
+  String get dataVisibilityOffline => isRu ? 'Только офлайн' : 'Offline only';
+  String get dataVisibilityOnline =>
+      isRu ? 'Только онлайн (AQSI)' : 'Online only (AQSI)';
+  String get dataOriginOffline => isRu ? 'Офлайн' : 'Offline';
+  String get dataOriginOnline => 'AQSI';
+  String get plannedShiftBadge => isRu ? 'План' : 'Planned';
+  String get partialShiftBadge => isRu ? 'Частично' : 'Partial';
+  String offlineSummaryLine(int count, String formattedSum) => isRu
+      ? 'Офлайн: $count см. • $formattedSum'
+      : 'Offline: $count sh. • $formattedSum';
+  String onlineSummaryLine(int count, String formattedSum) => isRu
+      ? 'Онлайн (AQSI): $count см. • $formattedSum'
+      : 'Online (AQSI): $count sh. • $formattedSum';
+
+  // --- Errors, Security & Missing Rate Settings ---
+  String get saveFailedError => isRu
+      ? 'Не удалось сохранить изменения. Проверьте свободное место и повторите попытку.'
+      : 'Could not save changes. Check available storage and try again.';
+  String get updateCheckFailed => isRu
+      ? 'Не удалось проверить обновления. Проверьте подключение к интернету.'
+      : 'Could not check for updates. Check your internet connection.';
+  String get launcherIconApplyFailed => isRu
+      ? 'Не удалось применить ярлык на этом устройстве'
+      : 'Could not apply launcher icon on this device';
+  String pinLockoutCountdown(int seconds) {
+    final safe = seconds < 0 ? 0 : seconds;
+    if (safe >= 60) {
+      final mins = safe ~/ 60;
+      final rem = safe % 60;
+      return isRu
+          ? 'Слишком много попыток. Повторите через $mins мин $rem с'
+          : 'Too many attempts. Try again in ${mins}m ${rem}s';
+    }
+    return isRu
+        ? 'Слишком много попыток. Повторите через $safe с'
+        : 'Too many attempts. Try again in ${safe}s';
+  }
+  String get confirmPinToDisableLock => isRu
+      ? 'Подтвердите PIN или биометрию, чтобы отключить защиту'
+      : 'Verify PIN or biometrics to disable lock';
+  String get anchorDateLabel =>
+      isRu ? 'Дата начала цикла' : 'Cycle anchor date';
+  String get pricesAreGrossLabel => isRu
+      ? 'Налог вычитается из ставки (Gross)'
+      : 'Tax deducted from rate (Gross)';
+  String get biweeklyAnchorHint => isRu
+      ? 'Выплата каждые 14 дней от даты начала цикла'
+      : 'Payout every 14 days from cycle anchor date';
 }

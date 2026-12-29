@@ -1,7 +1,9 @@
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
+import '../../core/formatting/currency_formatter.dart';
 import '../../core/motion/tactile_physics.dart';
 import '../../core/theme/style_spec.dart';
 import '../../domain/models.dart';
@@ -201,19 +203,31 @@ class CraftCard extends StatelessWidget {
         );
       }
 
-      if (spec.blurSigma > 0) {
-        inner = ClipRRect(
+      if (spec.blurSigma > 0 && effectiveBg.a < 0.99) {
+        final glassBody = ClipRRect(
           borderRadius: radius,
           child: BackdropFilter(
             filter: ImageFilter.blur(
               sigmaX: spec.blurSigma,
               sigmaY: spec.blurSigma,
             ),
-            child: inner,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: effectiveBg,
+                borderRadius: radius,
+                border: border,
+              ),
+              child: inner,
+            ),
           ),
         );
-      } else {
-        inner = ClipRRect(borderRadius: radius, child: inner);
+        final shadowed = shadows.isEmpty
+            ? glassBody
+            : CustomPaint(
+                painter: _OuterShadowPainter(shadows: shadows, radius: radius),
+                child: glassBody,
+              );
+        return margin == null ? shadowed : Padding(padding: margin!, child: shadowed);
       }
 
       return Container(
@@ -224,7 +238,7 @@ class CraftCard extends StatelessWidget {
           border: border,
           boxShadow: shadows,
         ),
-        child: inner,
+        child: ClipRRect(borderRadius: radius, child: inner),
       );
     }
 
@@ -232,14 +246,58 @@ class CraftCard extends StatelessWidget {
       return buildSurface();
     }
 
-    return TactilePressable(
-      onTap: onTap,
-      onLongPress: onLongPress,
-      borderRadius: radius,
-      builder: (context, progress, _) => buildSurface(pressProgress: progress),
-      child: const SizedBox.shrink(),
+    return Semantics(
+      button: true,
+      child: TactilePressable(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        borderRadius: radius,
+        builder: (context, progress, _) => buildSurface(pressProgress: progress),
+        child: const SizedBox.shrink(),
+      ),
     );
   }
+}
+
+class _OuterShadowPainter extends CustomPainter {
+  const _OuterShadowPainter({required this.shadows, required this.radius});
+
+  final List<BoxShadow> shadows;
+  final BorderRadius radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (shadows.isEmpty || size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final rrect = radius.toRRect(rect);
+    var maxExtent = 32.0;
+    for (final s in shadows) {
+      final extent =
+          s.blurRadius * 2 +
+          s.spreadRadius.abs() +
+          math.max(s.offset.dx.abs(), s.offset.dy.abs());
+      if (extent > maxExtent) maxExtent = extent;
+    }
+    // Clip out the translucent card interior so BackdropFilter never blurs
+    // the card's own drop shadow into muddy gray glass.
+    final outsideClip = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(rect.inflate(maxExtent))
+      ..addRRect(rrect);
+    canvas.save();
+    canvas.clipPath(outsideClip);
+    for (final s in shadows) {
+      final shadowRRect = radius.toRRect(
+        rect.shift(s.offset).inflate(s.spreadRadius),
+      );
+      canvas.drawRRect(shadowRRect, s.toPaint());
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _OuterShadowPainter oldDelegate) =>
+      oldDelegate.radius != radius || oldDelegate.shadows != shadows;
 }
 
 /// Tactile primary/secondary button adapting to [StyleSpec] press physics.
@@ -286,49 +344,54 @@ class CraftButton extends StatelessWidget {
       _ => null,
     };
 
-    return TactilePressable(
+    return Semantics(
+      button: true,
       enabled: enabled,
-      onTap: onPressed,
-      enableHaptics: true,
-      borderRadius: radius,
-      builder: (context, progress, child) {
-        final pressed = progress > 0.35;
-        return Opacity(
-          opacity: enabled ? 1.0 : 0.45,
-          child: Container(
-            width: expand ? double.infinity : null,
-            constraints: const BoxConstraints(minHeight: 50),
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: radius,
-              border: border,
-              boxShadow: pressed ? spec.pressedShadows : spec.controlShadows,
+      label: label,
+      child: TactilePressable(
+        enabled: enabled,
+        onTap: onPressed,
+        enableHaptics: true,
+        borderRadius: radius,
+        builder: (context, progress, child) {
+          final pressed = progress > 0.35;
+          return Opacity(
+            opacity: enabled ? 1.0 : 0.45,
+            child: Container(
+              width: expand ? double.infinity : null,
+              constraints: const BoxConstraints(minHeight: 50),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: radius,
+                border: border,
+                boxShadow: pressed ? spec.pressedShadows : spec.controlShadows,
+              ),
+              child: child,
             ),
-            child: child,
-          ),
-        );
-      },
-      child: Row(
-        mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          if (icon != null) ...[
-            Icon(icon, size: 19, color: fg),
-            const SizedBox(width: 8),
-          ],
-          Flexible(
-            child: Text(
-              label,
-              maxLines: maxLines,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                color: fg,
-                fontFeatures: spec.numericFeatures,
+          );
+        },
+        child: Row(
+          mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 19, color: fg),
+              const SizedBox(width: 8),
+            ],
+            Flexible(
+              child: Text(
+                label,
+                maxLines: maxLines,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  color: fg,
+                  fontFeatures: spec.numericFeatures,
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -397,7 +460,8 @@ class CraftMoneyText extends StatelessWidget {
     this.formattedAmount, {
     super.key,
     this.hidden = false,
-    this.mask = '•••• ₽',
+    this.mask,
+    this.currency,
     this.style,
     this.maxLines = 1,
     this.overflow = TextOverflow.ellipsis,
@@ -406,16 +470,28 @@ class CraftMoneyText extends StatelessWidget {
 
   final String formattedAmount;
   final bool hidden;
-  final String mask;
+  final String? mask;
+  final Currency? currency;
   final TextStyle? style;
   final int maxLines;
   final TextOverflow overflow;
   final TextAlign? textAlign;
 
+  String _resolvedMask() {
+    if (mask != null) return mask!;
+    if (currency != null) return '•••• ${currency!.symbol}';
+    for (final c in Currency.values) {
+      if (formattedAmount.contains(c.symbol)) {
+        return '•••• ${c.symbol}';
+      }
+    }
+    return '••••';
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedAmountText(
-      hidden ? mask : formattedAmount,
+      hidden ? _resolvedMask() : formattedAmount,
       style: style,
       maxLines: maxLines,
       overflow: overflow,
@@ -435,6 +511,8 @@ class StylePreviewTile extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.subtitle,
+    this.currency = Currency.rub,
+    this.sampleAmountMinor = 1245000,
   });
 
   final AppDesignStyle style;
@@ -443,6 +521,8 @@ class StylePreviewTile extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
   final String? subtitle;
+  final Currency currency;
+  final int sampleAmountMinor;
 
   @override
   Widget build(BuildContext context) {
@@ -451,111 +531,124 @@ class StylePreviewTile extends StatelessWidget {
     final title = isRu ? spec.displayNameRu : spec.displayNameEn;
     final outerRadius = BorderRadius.circular(spec.outerRadius);
     final innerRadius = BorderRadius.circular(spec.innerRadius(10));
+    final sampleAmount = formatMoneyMinor(
+      sampleAmountMinor,
+      currency: currency,
+      isRussian: isRu,
+    );
+    final unselectedBorder = spec.borderColor.a > 0
+        ? spec.borderColor
+        : scheme.outlineVariant;
 
     return Theme(
       data: Theme.of(context).copyWith(extensions: [spec]),
-      child: TactilePressable(
-        onTap: onTap,
-        borderRadius: outerRadius,
-        enableHaptics: true,
-        builder: (context, progress, child) {
-          final pressed = progress > 0.35;
-          return Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: spec.surfaceCanvas,
-              borderRadius: outerRadius,
-              border: Border.all(
-                color: selected ? scheme.primary : spec.borderColor,
-                width: selected
-                    ? (spec.borderWidth > 2 ? spec.borderWidth : 2)
-                    : (spec.borderWidth > 0 ? spec.borderWidth : 1),
-              ),
-              boxShadow: pressed ? spec.pressedShadows : spec.cardShadows,
-            ),
-            child: child,
-          );
-        },
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              height: 44,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: subtitle != null ? '$title, $subtitle' : title,
+        child: TactilePressable(
+          onTap: onTap,
+          borderRadius: outerRadius,
+          enableHaptics: true,
+          builder: (context, progress, child) {
+            final pressed = progress > 0.35;
+            return Container(
+              padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: spec.surfaceCard,
-                borderRadius: innerRadius,
-                border: spec.borderWidth > 0
-                    ? Border.all(
-                        color: spec.borderColor,
-                        width: spec.borderWidth,
-                      )
-                    : null,
-                boxShadow: spec.controlShadows,
+                color: spec.surfaceCanvas,
+                borderRadius: outerRadius,
+                border: Border.all(
+                  color: selected ? scheme.primary : unselectedBorder,
+                  width: selected
+                      ? (spec.borderWidth > 2 ? spec.borderWidth : 2)
+                      : (spec.borderWidth > 0 ? spec.borderWidth : 1),
+                ),
+                boxShadow: pressed ? spec.pressedShadows : spec.cardShadows,
               ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 14,
-                    height: 14,
-                    decoration: BoxDecoration(
-                      color: scheme.primary,
-                      borderRadius: BorderRadius.circular(
-                        spec.physics == MaterialPhysics.swiss ||
-                                spec.physics == MaterialPhysics.neobrutalism
-                            ? 3
-                            : 99,
+              child: child,
+            );
+          },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                height: 44,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: spec.surfaceCard,
+                  borderRadius: innerRadius,
+                  border: spec.borderWidth > 0
+                      ? Border.all(
+                          color: spec.borderColor,
+                          width: spec.borderWidth,
+                        )
+                      : null,
+                  boxShadow: spec.controlShadows,
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 14,
+                      height: 14,
+                      decoration: BoxDecoration(
+                        color: scheme.primary,
+                        borderRadius: BorderRadius.circular(
+                          spec.physics == MaterialPhysics.swiss ||
+                                  spec.physics == MaterialPhysics.neobrutalism
+                              ? 3
+                              : 99,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '12 450 ₽',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: spec.headingWeight,
-                        color: scheme.onSurface,
-                        fontFeatures: spec.numericFeatures,
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        sampleAmount,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: spec.headingWeight,
+                          color: scheme.onSurface,
+                          fontFeatures: spec.numericFeatures,
+                        ),
                       ),
                     ),
-                  ),
-                  if (selected)
-                    Icon(
-                      Icons.check_circle_rounded,
-                      size: 16,
-                      color: scheme.primary,
-                    ),
-                ],
+                    if (selected)
+                      Icon(
+                        Icons.check_circle_rounded,
+                        size: 16,
+                        color: scheme.primary,
+                      ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: scheme.onSurface,
-              ),
-            ),
-            if (subtitle != null) ...[
-              const SizedBox(height: 2),
+              const SizedBox(height: 8),
               Text(
-                subtitle!,
+                title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 11,
-                  color: scheme.onSurfaceVariant,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: scheme.onSurface,
                 ),
               ),
+              if (subtitle != null) ...[
+                const SizedBox(height: 2),
+                Text(
+                  subtitle!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

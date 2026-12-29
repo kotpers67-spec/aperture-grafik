@@ -158,17 +158,23 @@ class HeroCard extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.icon,
+    this.badgeLabel,
+    this.badgeIcon,
+    this.onBadgeTap,
   });
   final String title;
   final String subtitle;
   final IconData icon;
+  final String? badgeLabel;
+  final IconData? badgeIcon;
+  final VoidCallback? onBadgeTap;
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final spec = StyleSpec.of(context);
     return Semantics(
       container: true,
-      label: '$title, $subtitle',
+      label: badgeLabel != null ? '$title, $badgeLabel, $subtitle' : '$title, $subtitle',
       child: CraftCard(
         elevated: true,
         backgroundColorOverride: scheme.primary,
@@ -178,11 +184,28 @@ class HeroCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            CraftPill(
-              label: title,
-              icon: icon,
-              color: scheme.onPrimary.withValues(alpha: 0.16),
-              foregroundColor: scheme.onPrimary,
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                CraftPill(
+                  label: title,
+                  icon: icon,
+                  color: scheme.onPrimary.withValues(alpha: 0.16),
+                  foregroundColor: scheme.onPrimary,
+                ),
+                if (badgeLabel != null && badgeLabel!.isNotEmpty)
+                  GestureDetector(
+                    onTap: onBadgeTap,
+                    child: CraftPill(
+                      label: badgeLabel!,
+                      icon: badgeIcon,
+                      color: scheme.onPrimary.withValues(alpha: 0.22),
+                      foregroundColor: scheme.onPrimary,
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 22),
             Text(
@@ -206,11 +229,13 @@ class MetricCard extends StatelessWidget {
     required this.value,
     required this.icon,
     this.hidden = false,
+    this.currency,
   });
   final String label;
   final String value;
   final IconData icon;
   final bool hidden;
+  final Currency? currency;
   @override
   Widget build(BuildContext context) {
     final spec = StyleSpec.of(context);
@@ -245,6 +270,7 @@ class MetricCard extends StatelessWidget {
             child: CraftMoneyText(
               value,
               hidden: hidden,
+              currency: currency,
               style: Theme.of(context).textTheme.titleLarge,
             ),
           ),
@@ -373,6 +399,62 @@ class _RecommendationAlert extends StatelessWidget {
   }
 }
 
+class ShiftOriginBadges extends StatelessWidget {
+  const ShiftOriginBadges({
+    super.key,
+    required this.shift,
+    required this.strings,
+    this.showOfflineBadge = false,
+  });
+
+  final Shift shift;
+  final Strings strings;
+  final bool showOfflineBadge;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isOnline = shift.origin == DataOrigin.online;
+    if (!isOnline && !showOfflineBadge && !shift.externalPlanned) {
+      return const SizedBox.shrink();
+    }
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      children: [
+        if (isOnline || showOfflineBadge)
+          CraftPill(
+            label: isOnline
+                ? strings.dataOriginOnline
+                : strings.dataOriginOffline,
+            icon: isOnline
+                ? Icons.cloud_done_outlined
+                : Icons.smartphone_outlined,
+            color: isOnline
+                ? scheme.primaryContainer
+                : scheme.surfaceContainerHighest,
+            foregroundColor: isOnline
+                ? scheme.onPrimaryContainer
+                : scheme.onSurfaceVariant,
+          ),
+        if (shift.externalPlanned)
+          CraftPill(
+            label: strings.plannedShiftBadge,
+            icon: Icons.event_note_outlined,
+            color: scheme.secondaryContainer,
+            foregroundColor: scheme.onSecondaryContainer,
+          ),
+        if (shift.externalPartial)
+          CraftPill(
+            label: strings.partialShiftBadge,
+            color: scheme.tertiaryContainer,
+            foregroundColor: scheme.onTertiaryContainer,
+          ),
+      ],
+    );
+  }
+}
+
 class SummaryCard extends StatelessWidget {
   const SummaryCard({super.key, required this.shift, required this.data});
   final Shift shift;
@@ -383,6 +465,10 @@ class SummaryCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final spec = StyleSpec.of(context);
     final hidden = data.settings.privacyHidden;
+    final mask = '•••• ${data.settings.currency.symbol}';
+    final showOffline =
+        data.settings.onlineSyncEnabled ||
+        data.shifts.any((s) => s.origin == DataOrigin.online);
     return CraftCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -403,11 +489,30 @@ class SummaryCard extends StatelessWidget {
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: Text(
-                  shift.kind == ShiftKind.scheduled
-                      ? (strings.isRu ? 'Смена завершена' : 'Shift completed')
-                      : strings.shiftKindName(shift.kind),
-                  style: Theme.of(context).textTheme.titleMedium,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      shift.externalPlanned
+                          ? (strings.isRu ? 'Плановая смена' : 'Planned shift')
+                          : (shift.kind == ShiftKind.scheduled
+                                ? (strings.isRu
+                                      ? 'Смена завершена'
+                                      : 'Shift completed')
+                                : strings.shiftKindName(shift.kind)),
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    if (shift.origin == DataOrigin.online ||
+                        showOffline ||
+                        shift.externalPlanned) ...[
+                      const SizedBox(height: 6),
+                      ShiftOriginBadges(
+                        shift: shift,
+                        strings: strings,
+                        showOfflineBadge: showOffline,
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ],
@@ -418,14 +523,18 @@ class SummaryCard extends StatelessWidget {
               label: strings.revenue,
               value: money(data, shift.revenueMinor),
               hidden: hidden,
+              mask: mask,
             ),
             const Divider(height: 22),
           ],
           SummaryLine(
             label: strings.earnings,
-            value: money(data, shift.earningsMinor),
+            value: shift.externalPlanned && shift.earningsMinor == 0
+                ? '—'
+                : money(data, shift.earningsMinor),
             emphasized: true,
-            hidden: hidden,
+            hidden: hidden && !(shift.externalPlanned && shift.earningsMinor == 0),
+            mask: mask,
           ),
         ],
       ),
@@ -440,12 +549,16 @@ class SummaryLine extends StatelessWidget {
     required this.value,
     this.emphasized = false,
     this.hidden = false,
+    this.mask,
+    this.currency,
   });
 
   final String label;
   final String value;
   final bool emphasized;
   final bool hidden;
+  final String? mask;
+  final Currency? currency;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -462,6 +575,8 @@ class SummaryLine extends StatelessWidget {
       CraftMoneyText(
         value,
         hidden: hidden,
+        mask: mask,
+        currency: currency,
         style: Theme.of(context).textTheme.titleMedium?.copyWith(
           color: emphasized ? Theme.of(context).colorScheme.primary : null,
         ),
@@ -476,15 +591,22 @@ class HistoryRow extends StatelessWidget {
     required this.shift,
     required this.data,
     required this.onTap,
+    this.showOriginBadge,
   });
   final Shift shift;
   final AppState data;
   final VoidCallback onTap;
+  final bool? showOriginBadge;
   @override
   Widget build(BuildContext context) {
     final strings = Strings(data.settings.language);
     final hidden = data.settings.privacyHidden;
     final spec = StyleSpec.of(context);
+    final mask = '•••• ${data.settings.currency.symbol}';
+    final hasOnlineContext =
+        showOriginBadge ??
+        (data.settings.onlineSyncEnabled ||
+            data.shifts.any((s) => s.origin == DataOrigin.online));
     return CraftCard(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       onTap: onTap,
@@ -498,9 +620,11 @@ class HistoryRow extends StatelessWidget {
               borderRadius: BorderRadius.circular(spec.innerRadius(10)),
             ),
             child: Icon(
-              data.payment.trackRevenue && shift.kind.isWorking
-                  ? Icons.payments_outlined
-                  : Icons.schedule_rounded,
+              shift.origin == DataOrigin.online
+                  ? Icons.cloud_done_outlined
+                  : (data.payment.trackRevenue && shift.kind.isWorking
+                        ? Icons.payments_outlined
+                        : Icons.schedule_rounded),
               color: Theme.of(context).colorScheme.onSecondaryContainer,
             ),
           ),
@@ -519,20 +643,36 @@ class HistoryRow extends StatelessWidget {
                 Text(
                   !shift.kind.isWorking
                       ? strings.shiftKindName(shift.kind)
-                      : (data.payment.trackRevenue
-                            ? '${strings.revenue}: ${hidden ? "•••• ${data.settings.currency.symbol}" : money(data, shift.revenueMinor)}'
-                            : strings.hoursLabel(shift.durationHours)),
+                      : (shift.origin == DataOrigin.online &&
+                                shift.externalPlanned
+                            ? strings.plannedShiftBadge
+                            : (data.payment.trackRevenue
+                                  ? '${strings.revenue}: ${hidden ? mask : money(data, shift.revenueMinor)}'
+                                  : strings.hoursLabel(shift.durationHours))),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
+                if (shift.origin == DataOrigin.online ||
+                    hasOnlineContext ||
+                    shift.externalPlanned) ...[
+                  const SizedBox(height: 6),
+                  ShiftOriginBadges(
+                    shift: shift,
+                    strings: strings,
+                    showOfflineBadge: hasOnlineContext,
+                  ),
+                ],
               ],
             ),
           ),
           const SizedBox(width: 12),
           CraftMoneyText(
-            money(data, shift.earningsMinor),
-            hidden: hidden,
+            shift.externalPlanned && shift.earningsMinor == 0
+                ? '—'
+                : money(data, shift.earningsMinor),
+            hidden: hidden && !(shift.externalPlanned && shift.earningsMinor == 0),
+            mask: mask,
             style: TextStyle(
               fontWeight: FontWeight.bold,
               color: Theme.of(context).colorScheme.primary,

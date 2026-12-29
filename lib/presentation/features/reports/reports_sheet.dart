@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../../application/app_controller.dart';
 import '../../../core/formatting/currency_formatter.dart';
+import '../../../core/l10n/strings.dart';
 import '../../../core/theme/style_spec.dart';
 import '../../../domain/finance_service.dart';
 import '../../../domain/models.dart';
@@ -150,12 +151,13 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
     double? customPercent,
   }) async {
     final notifier = ref.read(appControllerProvider.notifier);
+    var saved = true;
     if (_workplaceId != null) {
       final wp = state.workplaces
           .where((w) => w.id == _workplaceId)
           .firstOrNull;
       if (wp != null) {
-        await notifier.saveWorkplace(
+        saved = await notifier.saveWorkplace(
           id: wp.id,
           name: wp.name,
           colorValue: wp.colorValue,
@@ -166,15 +168,29 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
           ),
           archived: wp.archived,
         );
-        return;
+      } else {
+        saved = await notifier.updatePayment(
+          state.payment.copyWith(
+            taxMode: mode,
+            taxPercent: customPercent ?? state.payment.taxPercent,
+          ),
+        );
       }
+    } else {
+      saved = await notifier.updatePayment(
+        state.payment.copyWith(
+          taxMode: mode,
+          taxPercent: customPercent ?? state.payment.taxPercent,
+        ),
+      );
     }
-    await notifier.updatePayment(
-      state.payment.copyWith(
-        taxMode: mode,
-        taxPercent: customPercent ?? state.payment.taxPercent,
-      ),
-    );
+    if (!saved && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(Strings(state.settings.language).saveFailedError),
+        ),
+      );
+    }
   }
 
   Future<void> _promptCustomTaxPercent(
@@ -187,6 +203,7 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
         payment.taxPercent % 1 == 0 ? 0 : 1,
       ),
     );
+    var wasClamped = false;
     final result = await showDialog<double>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -207,9 +224,28 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
           ),
           FilledButton(
             onPressed: () {
-              final parsed =
-                  double.tryParse(ctrl.text.trim().replaceAll(',', '.')) ?? 0;
-              Navigator.pop(ctx, parsed.clamp(0.0, 60.0));
+              final clean = ctrl.text
+                  .replaceAll(RegExp(r'\s+'), '')
+                  .replaceAll(',', '.');
+              final parsed = double.tryParse(clean);
+              if (parsed == null || !parsed.isFinite || parsed < 0) {
+                ScaffoldMessenger.of(ctx).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      isRu
+                          ? 'Введите корректный процент налога (0–60%)'
+                          : 'Enter a valid tax rate (0–60%)',
+                    ),
+                  ),
+                );
+                return;
+              }
+              if (parsed > 60.0) {
+                wasClamped = true;
+                Navigator.pop(ctx, 60.0);
+                return;
+              }
+              Navigator.pop(ctx, parsed);
             },
             child: Text(isRu ? 'Сохранить' : 'Save'),
           ),
@@ -217,8 +253,18 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
       ),
     );
     ctrl.dispose();
-    if (result != null) {
-      await _updateTaxMode(state, TaxMode.custom, customPercent: result);
+    if (!mounted || result == null) return;
+    await _updateTaxMode(state, TaxMode.custom, customPercent: result);
+    if (mounted && wasClamped) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isRu
+                ? 'Ставка налога ограничена максимумом 60%'
+                : 'Tax rate was clamped to 60% maximum',
+          ),
+        ),
+      );
     }
   }
 
@@ -285,9 +331,13 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
         child: Center(child: Text(err.toString())),
       ),
       data: (state) {
+        final multiWp = state.settings.featureModules.multiWorkplaceEnabled;
         if (!_initializedWorkplace) {
           _initializedWorkplace = true;
-          _workplaceId = state.settings.activeWorkplaceId;
+          _workplaceId = multiWp ? state.settings.activeWorkplaceId : null;
+        }
+        if (!multiWp) {
+          _workplaceId = null;
         }
         final isRu = state.settings.language == AppLanguage.russian;
         final hidden = state.settings.privacyHidden;
@@ -308,6 +358,11 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
           _selectedMonth,
           workplaceId: _workplaceId,
         );
+        final taxLabel = (_workplaceId == null && multiWp && workplaces.isNotEmpty)
+            ? (isRu ? 'Налог (итого)' : 'Tax (total)')
+            : (isRu
+                  ? 'Налог (${payment.effectiveTaxPercent.toStringAsFixed(payment.effectiveTaxPercent % 1 == 0 ? 0 : 1)}%)'
+                  : 'Tax (${payment.effectiveTaxPercent.toStringAsFixed(payment.effectiveTaxPercent % 1 == 0 ? 0 : 1)}%)');
         final showExpenses =
             state.settings.featureModules.expensesEnabled &&
             summary.expensesMinor > 0;
@@ -327,7 +382,7 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
             borderRadius: BorderRadius.vertical(
               top: Radius.circular(style.outerRadius),
             ),
-            border: style.borderWidth > 0
+            border: style.borderWidth > 0 && style.borderColor.a > 0
                 ? Border.all(
                     color: style.borderColor,
                     width: style.borderWidth,
@@ -413,7 +468,7 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                       ],
                     ),
                   ),
-                  if (workplaces.isNotEmpty) ...[
+                  if (multiWp && workplaces.isNotEmpty) ...[
                     SizedBox(height: style.elementGap),
                     CraftCard(
                       padding: const EdgeInsets.symmetric(
@@ -445,13 +500,12 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                           searchable: workplaces.length > 5,
                           isRussian: isRu,
                         );
-                        if (picked != null) {
-                          setState(() {
-                            _workplaceId = picked == _allWorkplacesSentinel
-                                ? null
-                                : picked;
-                          });
-                        }
+                        if (!mounted || picked == null) return;
+                        setState(() {
+                          _workplaceId = picked == _allWorkplacesSentinel
+                              ? null
+                              : picked;
+                        });
                       },
                       child: Row(
                         children: [
@@ -546,9 +600,7 @@ class _ReportsSheetBodyState extends ConsumerState<_ReportsSheetBody> {
                         ),
                         const Divider(height: 16),
                         _SummaryRow(
-                          label: isRu
-                              ? 'Налог (${payment.effectiveTaxPercent.toStringAsFixed(payment.effectiveTaxPercent % 1 == 0 ? 0 : 1)}%)'
-                              : 'Tax (${payment.effectiveTaxPercent.toStringAsFixed(payment.effectiveTaxPercent % 1 == 0 ? 0 : 1)}%)',
+                          label: taxLabel,
                           value: _formatMoney(
                             summary.taxMinor,
                             currency: summary.currency,

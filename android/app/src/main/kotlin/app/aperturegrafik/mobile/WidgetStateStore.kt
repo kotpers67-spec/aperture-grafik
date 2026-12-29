@@ -5,6 +5,9 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.view.View
+import android.widget.RemoteViews
 import androidx.annotation.Keep
 import org.json.JSONArray
 import org.json.JSONObject
@@ -33,6 +36,7 @@ data class WidgetSnapshot(
     val isDark: Boolean,
     val accentColor: Int,
     val title: String,
+    val monthIso: String,
     val shiftStatus: String,
     val shiftDateIso: String,
     val shiftTime: String,
@@ -46,6 +50,7 @@ data class WidgetSnapshot(
     val payoutLine: String,
     val workedHours: String,
     val shiftsCount: String,
+    val hasGoal: Boolean,
     val goalProgress: Float,
     val goalText: String,
     val goalRemaining: String,
@@ -54,37 +59,70 @@ data class WidgetSnapshot(
 ) {
     val isRussian: Boolean get() = language.lowercase().startsWith("ru")
 
-    fun resolvedShiftStatus(): String {
+    fun isShiftExpired(todayIso: String = todayIsoString()): Boolean {
+        return shiftDateIso.isNotBlank() && shiftDateIso < todayIso
+    }
+
+    fun isMonthStale(currentMonthIso: String = currentMonthIsoString()): Boolean {
+        return monthIso.isNotBlank() && monthIso != currentMonthIso
+    }
+
+    fun resolvedShiftStatus(
+        todayIso: String = todayIsoString(),
+        tomorrowIso: String = tomorrowIsoString(),
+    ): String {
         if (shiftDateIso.isNotBlank()) {
-            val todayIso = todayIsoString()
-            val tomorrowIso = tomorrowIsoString()
+            if (shiftDateIso < todayIso) {
+                return if (isRussian) "Синхронизация" else "Sync needed"
+            }
             if (shiftDateIso == todayIso) {
                 return if (isRussian) "Сегодня" else "Today"
             }
             if (shiftDateIso == tomorrowIso) {
                 return if (isRussian) "Завтра" else "Tomorrow"
             }
-            // If stored date is in the past after midnight rollover and app hasn't reopened yet
-            if (shiftDateIso < todayIso) {
-                return formatShortDate(shiftDateIso, isRussian)
-            }
+            return formatShortDate(shiftDateIso, isRussian)
         }
         return shiftStatus.ifBlank {
             if (isRussian) "Смена" else "Shift"
         }
     }
 
+    fun resolvedShiftLine(
+        todayIso: String = todayIsoString(),
+        tomorrowIso: String = tomorrowIsoString(),
+    ): String {
+        if (!hasSyncedData) {
+            return if (isRussian) "Откройте приложение для синхронизации" else "Open app to sync schedule"
+        }
+        if (isShiftExpired(todayIso)) {
+            return if (isRussian) "Откройте приложение для синхронизации" else "Open app to sync"
+        }
+        if (shiftDateIso.isNotBlank()) {
+            val status = resolvedShiftStatus(todayIso, tomorrowIso)
+            return if (shiftTime.isNotBlank()) "$status • $shiftTime" else status
+        }
+        if (isMonthStale()) {
+            return if (isRussian) "Новый месяц — откройте приложение" else "New month — open app"
+        }
+        return shiftLine.ifBlank {
+            if (isRussian) "Нет ближайших смен" else "No upcoming shifts"
+        }
+    }
+
     companion object {
-        private fun todayIsoString(): String {
-            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-            return sdf.format(Calendar.getInstance().time)
+        fun todayIsoString(): String {
+            return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().time)
         }
 
-        private fun tomorrowIsoString(): String {
+        fun tomorrowIsoString(): String {
             val cal = Calendar.getInstance()
             cal.add(Calendar.DAY_OF_YEAR, 1)
-            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-            return sdf.format(cal.time)
+            return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+        }
+
+        fun currentMonthIsoString(): String {
+            return SimpleDateFormat("yyyy-MM", Locale.US).format(Calendar.getInstance().time)
         }
 
         private fun formatShortDate(iso: String, isRu: Boolean): String {
@@ -119,6 +157,8 @@ object WidgetStateStore {
         }
 
         val title = (args["title"] as? String) ?: existing.title
+        val monthIso = (args["monthIso"] as? String)?.takeIf { it.isNotBlank() }
+            ?: existing.monthIso.ifBlank { WidgetSnapshot.currentMonthIsoString() }
         val shiftStatus = (args["shiftStatus"] as? String) ?: existing.shiftStatus
         val shiftDateIso = (args["shiftDateIso"] as? String) ?: existing.shiftDateIso
         val shiftTime = (args["shiftTime"] as? String) ?: existing.shiftTime
@@ -143,6 +183,8 @@ object WidgetStateStore {
         val goalText = (args["goalText"] as? String) ?: existing.goalText
         val goalRemaining = (args["goalRemaining"] as? String) ?: existing.goalRemaining
         val paceText = (args["paceText"] as? String) ?: existing.paceText
+        val hasGoal = (args["hasGoal"] as? Boolean)
+            ?: (goalText.isNotBlank() || goalRemaining.isNotBlank() || paceText.isNotBlank() || goalProgress > 0f)
 
         val editor = prefs.edit()
             .putBoolean("hasSyncedData", true)
@@ -154,6 +196,7 @@ object WidgetStateStore {
             .putBoolean("isDark", isDark)
             .putInt("accentColor", accentColor)
             .putString("title", title)
+            .putString("monthIso", monthIso)
             .putString("shiftStatus", shiftStatus)
             .putString("shiftDateIso", shiftDateIso)
             .putString("shiftTime", shiftTime)
@@ -167,12 +210,12 @@ object WidgetStateStore {
             .putString("payoutLine", payoutLine)
             .putString("workedHours", workedHours)
             .putString("shiftsCount", shiftsCount)
+            .putBoolean("hasGoal", hasGoal)
             .putFloat("goalProgress", goalProgress)
             .putString("goalText", goalText)
             .putString("goalRemaining", goalRemaining)
             .putString("paceText", paceText)
 
-        @Suppress("UNCHECKED_CAST")
         val rawDays = args["calendarDays"] as? List<*>
         if (rawDays != null) {
             val arr = JSONArray()
@@ -201,9 +244,23 @@ object WidgetStateStore {
         val isRu = language.lowercase().startsWith("ru")
         val defaultSyncHint = if (isRu) "Откройте приложение для синхронизации" else "Open app to sync"
 
-        val todayIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().time)
+        val todayIso = WidgetSnapshot.todayIsoString()
         val daysJson = prefs.getString("calendarDaysJson", null)
         val days = parseCalendarDays(daysJson, todayIso)
+
+        val goalProgress = prefs.getFloat("goalProgress", 0f).coerceIn(0f, 1f)
+        val goalText = prefs.getString("goalText", "") ?: ""
+        val goalRemaining = prefs.getString("goalRemaining", "") ?: ""
+        val paceText = prefs.getString("paceText", "") ?: ""
+        val inferredHasGoal = goalText.isNotBlank() ||
+            goalRemaining.isNotBlank() ||
+            paceText.isNotBlank() ||
+            goalProgress > 0f
+        val hasGoal = if (prefs.contains("hasGoal")) {
+            prefs.getBoolean("hasGoal", inferredHasGoal)
+        } else {
+            inferredHasGoal
+        }
 
         return WidgetSnapshot(
             hasSyncedData = prefs.getBoolean("hasSyncedData", false),
@@ -215,6 +272,7 @@ object WidgetStateStore {
             isDark = prefs.getBoolean("isDark", true),
             accentColor = prefs.getInt("accentColor", 0xFFD92B2B.toInt()),
             title = prefs.getString("title", "Aperture Grafik") ?: "Aperture Grafik",
+            monthIso = prefs.getString("monthIso", "") ?: "",
             shiftStatus = prefs.getString("shiftStatus", "") ?: "",
             shiftDateIso = prefs.getString("shiftDateIso", "") ?: "",
             shiftTime = prefs.getString("shiftTime", "") ?: "",
@@ -228,10 +286,11 @@ object WidgetStateStore {
             payoutLine = prefs.getString("payoutLine", "") ?: "",
             workedHours = prefs.getString("workedHours", "") ?: "",
             shiftsCount = prefs.getString("shiftsCount", "") ?: "",
-            goalProgress = prefs.getFloat("goalProgress", 0f).coerceIn(0f, 1f),
-            goalText = prefs.getString("goalText", "") ?: "",
-            goalRemaining = prefs.getString("goalRemaining", "") ?: "",
-            paceText = prefs.getString("paceText", "") ?: "",
+            hasGoal = hasGoal,
+            goalProgress = goalProgress,
+            goalText = goalText,
+            goalRemaining = goalRemaining,
+            paceText = paceText,
             calendarDays = days,
         )
     }
@@ -240,11 +299,19 @@ object WidgetStateStore {
         if (rawJson.isNullOrBlank()) return emptyList()
         return try {
             val arr = JSONArray(rawJson)
-            val result = ArrayList<WidgetCalendarDay>(arr.length())
+            val result = ArrayList<WidgetCalendarDay>(7)
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val dateIso = obj.optString("dateIso", "")
-                val isToday = if (dateIso.isNotBlank()) dateIso == todayIso else obj.optBoolean("isToday", false)
+                // Drop expired days so a 21-day cache stays rolling forward across midnight offline.
+                if (dateIso.isNotBlank() && dateIso < todayIso) {
+                    continue
+                }
+                val isToday = if (dateIso.isNotBlank()) {
+                    dateIso == todayIso
+                } else {
+                    obj.optBoolean("isToday", false)
+                }
                 result.add(
                     WidgetCalendarDay(
                         dateIso = dateIso,
@@ -255,6 +322,7 @@ object WidgetStateStore {
                         isToday = isToday,
                     ),
                 )
+                if (result.size >= 7) break
             }
             result
         } catch (_: Exception) {
@@ -267,6 +335,70 @@ object WidgetStateStore {
         return if (code == "ru" || code == "uk" || code == "be") "ru" else "en"
     }
 
+    fun resolveWidgetSizeDp(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        defaultWidthDp: Int,
+        defaultHeightDp: Int,
+    ): Pair<Int, Int> {
+        val options = try {
+            appWidgetManager.getAppWidgetOptions(appWidgetId)
+        } catch (_: Exception) {
+            null
+        } ?: return defaultWidthDp to defaultHeightDp
+
+        val isLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val rawW = if (isLandscape) {
+            options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0)
+        } else {
+            options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
+        }
+        val rawH = if (isLandscape) {
+            options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
+        } else {
+            options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
+        }
+        val w = if (rawW > 40) rawW.coerceIn(96, 520) else defaultWidthDp
+        val h = if (rawH > 32) rawH.coerceIn(48, 460) else defaultHeightDp
+        return w to h
+    }
+
+    fun bindWorkplaceBadge(
+        views: RemoteViews,
+        snap: WidgetSnapshot,
+        palette: WidgetPalette,
+        overrideText: String? = null,
+    ) {
+        val text = overrideText?.takeIf { it.isNotBlank() } ?: snap.workplaceName.trim()
+        if (text.isBlank()) {
+            views.setViewVisibility(R.id.widget_workplace_badge_wrap, View.GONE)
+            return
+        }
+        views.setViewVisibility(R.id.widget_workplace_badge_wrap, View.VISIBLE)
+        views.setTextViewText(R.id.widget_workplace_badge, text)
+        views.setTextColor(R.id.widget_workplace_badge, palette.badgeText)
+        views.setImageViewBitmap(
+            R.id.widget_workplace_badge_bg,
+            WidgetStyleCanvasRenderer.renderBadgeBackground(
+                label = text,
+                style = snap.style,
+                palette = palette,
+            ),
+        )
+    }
+
+    fun formatShiftsCount(raw: String, isRussian: Boolean): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val num = trimmed.toIntOrNull()
+        return if (num != null) {
+            if (isRussian) "$num см." else "$num sh."
+        } else {
+            trimmed
+        }
+    }
+
     fun updateAllWidgets(context: Context) {
         ApertureShiftWidgetProvider.updateAll(context)
         AperturePayoutWidgetProvider.updateAll(context)
@@ -276,7 +408,9 @@ object WidgetStateStore {
 
     fun createLaunchPendingIntent(context: Context, requestCode: Int): PendingIntent {
         val launchIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         return PendingIntent.getActivity(
             context,

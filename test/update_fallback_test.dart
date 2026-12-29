@@ -17,8 +17,9 @@ void main() {
   test('API 403 falls back to trusted published manifest', () async {
     final client = MockClient((r) async {
       if (r.url.host == 'api.github.com') return http.Response('', 403);
-      if (r.url.host == 'raw.githubusercontent.com')
+      if (r.url.host == 'raw.githubusercontent.com') {
         return http.Response(manifest(), 200);
+      }
       expect(r.method, 'HEAD');
       return http.Response(
         '',
@@ -38,13 +39,15 @@ void main() {
   });
   test('stale API falls back to newer published manifest', () async {
     final client = MockClient((r) async {
-      if (r.url.host == 'api.github.com')
+      if (r.url.host == 'api.github.com') {
         return http.Response(
           jsonEncode({'tag_name': 'v0.6.4', 'assets': []}),
           200,
         );
-      if (r.url.host == 'raw.githubusercontent.com')
+      }
+      if (r.url.host == 'raw.githubusercontent.com') {
         return http.Response(manifest(), 200);
+      }
       return http.Response(
         '',
         302,
@@ -63,8 +66,9 @@ void main() {
   test('unpublished manifest is not advertised', () async {
     final client = MockClient((r) async {
       if (r.url.host == 'api.github.com') return http.Response('', 403);
-      if (r.url.host == 'raw.githubusercontent.com')
+      if (r.url.host == 'raw.githubusercontent.com') {
         return http.Response(manifest(), 200);
+      }
       return http.Response('', 404);
     });
     expect(
@@ -75,7 +79,7 @@ void main() {
   test('manifest cannot install an unrelated APK', () async {
     final client = MockClient((r) async {
       if (r.url.host == 'api.github.com') return http.Response('', 403);
-      if (r.url.host == 'raw.githubusercontent.com')
+      if (r.url.host == 'raw.githubusercontent.com') {
         return http.Response(
           manifest(
             url:
@@ -83,6 +87,7 @@ void main() {
           ),
           200,
         );
+      }
       fail('untrusted APK request');
     });
     expect(

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../application/app_controller.dart';
 import '../core/l10n/strings.dart';
 import '../core/notifications/notification_service.dart';
+import '../core/platform/home_widget_bridge.dart';
 import '../core/platform/launcher_icon_bridge.dart';
 import '../core/security/app_lock_service.dart';
 import '../core/theme/style_spec.dart';
@@ -16,7 +17,6 @@ import 'features/expenses/expenses_sheet.dart';
 import 'features/home/home_page.dart';
 import 'features/payouts/payout_editor.dart';
 import 'features/profile/profile_page.dart';
-import 'features/security/app_lock_screen.dart';
 import 'features/shifts/shift_editor.dart';
 import 'features/statistics/statistics_page.dart';
 import 'features/updates/app_update_flows.dart';
@@ -43,20 +43,20 @@ class _AppShellState extends ConsumerState<AppShell>
     with WidgetsBindingObserver {
   int index = 0;
   static bool _hasCheckedUpdatesOnStartup = false;
-  final AppLockService _lockService = AppLockService();
-  bool _locked = false;
-  bool _lockInitialized = false;
   StreamSubscription<String>? _quickActionSub;
+  String? _pendingQuickAction;
   bool _processingShiftReminder = false;
   bool _shiftReminderCallbackQueued = false;
+  DateTime _currentDay = _dayOnly(DateTime.now());
+
+  static DateTime _dayOnly(DateTime d) => DateTime(d.year, d.month, d.day);
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    NotificationService.instance.pendingShiftAction.addListener(
-      _scheduleShiftReminderAction,
-    );
+    AppLockService.lockState.addListener(_onLockStateChanged);
+    NotificationService.instance.pendingShiftAction.addListener(_scheduleShiftReminderAction);
     _quickActionSub = LauncherIconBridge.onQuickAction.listen(
       _handleQuickAction,
     );
@@ -70,9 +70,7 @@ class _AppShellState extends ConsumerState<AppShell>
       if (nativeIcon != null &&
           data != null &&
           data.settings.launcherIcon != nativeIcon) {
-        await ref
-            .read(appControllerProvider.notifier)
-            .setLauncherIcon(nativeIcon);
+        await ref.read(appControllerProvider.notifier).setLauncherIcon(nativeIcon);
       }
     });
     if (!_hasCheckedUpdatesOnStartup) {
@@ -83,10 +81,28 @@ class _AppShellState extends ConsumerState<AppShell>
     }
   }
 
+  void _onLockStateChanged() {
+    if (!AppLockService.isLocked) _scheduleShiftReminderAction();
+    if (!mounted) return;
+    if (!AppLockService.isLocked && _pendingQuickAction != null) {
+      final action = _pendingQuickAction!;
+      _pendingQuickAction = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _handleQuickAction(action);
+      });
+    }
+  }
+
   void _handleQuickAction(String action) {
-    if (!mounted || _locked) return;
+    if (!mounted) return;
     final data = ref.read(appControllerProvider).asData?.value;
-    if (data == null) return;
+    if (data == null ||
+        (AppLockService.isLocked &&
+            data.settings.featureModules.securityAndPrivacyEnabled &&
+            data.settings.appLockEnabled)) {
+      _pendingQuickAction = action;
+      return;
+    }
     switch (action) {
       case 'add_shift':
         showShiftEditor(
@@ -112,8 +128,9 @@ class _AppShellState extends ConsumerState<AppShell>
   void _scheduleShiftReminderAction() {
     if (!mounted ||
         _shiftReminderCallbackQueued ||
-        NotificationService.instance.pendingShiftAction.value == null)
+        NotificationService.instance.pendingShiftAction.value == null) {
       return;
+    }
     _shiftReminderCallbackQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _shiftReminderCallbackQueued = false;
@@ -123,13 +140,15 @@ class _AppShellState extends ConsumerState<AppShell>
   }
 
   Future<void> _consumeShiftReminderAction() async {
-    if (!mounted || !_lockInitialized || _locked || _processingShiftReminder)
+    if (!mounted || AppLockService.isLocked || _processingShiftReminder) {
       return;
+    }
     final pending = NotificationService.instance.pendingShiftAction;
     final action = pending.value;
     final data = ref.read(appControllerProvider).asData?.value;
-    if (action == null || data == null || !data.settings.onboardingComplete)
+    if (action == null || data == null || !data.settings.onboardingComplete) {
       return;
+    }
     final target = action.target;
     pending.value = null;
     if (!target.canResolve(data, DateTime.now())) return;
@@ -166,7 +185,7 @@ class _AppShellState extends ConsumerState<AppShell>
             ],
           ),
         );
-        if (ok == true && mounted && !_locked) {
+        if (ok == true && mounted && !AppLockService.isLocked) {
           final saved = await ref
               .read(appControllerProvider.notifier)
               .markReminderDayOff(target);
@@ -189,6 +208,7 @@ class _AppShellState extends ConsumerState<AppShell>
           kind: ShiftKind.scheduled,
           initialStart: target.start,
           initialEnd: target.end,
+          initialWorkplaceId: target.workplaceId,
           reminderTarget: target,
         );
       }
@@ -205,9 +225,8 @@ class _AppShellState extends ConsumerState<AppShell>
 
   @override
   void dispose() {
-    NotificationService.instance.pendingShiftAction.removeListener(
-      _scheduleShiftReminderAction,
-    );
+    NotificationService.instance.pendingShiftAction.removeListener(_scheduleShiftReminderAction);
+    AppLockService.lockState.removeListener(_onLockStateChanged);
     _quickActionSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -215,25 +234,23 @@ class _AppShellState extends ConsumerState<AppShell>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _scheduleShiftReminderAction();
-    if (state == AppLifecycleState.paused) {
-      final data = ref.read(appControllerProvider).asData?.value;
-      if (data != null &&
-          data.settings.featureModules.securityAndPrivacyEnabled &&
-          data.settings.appLockEnabled) {
-        if (mounted && !_locked) {
-          setState(() => _locked = true);
-        }
+    if (state == AppLifecycleState.resumed) {
+      _scheduleShiftReminderAction();
+      final nowDay = _dayOnly(DateTime.now());
+      if (nowDay != _currentDay && mounted) {
+        setState(() => _currentDay = nowDay);
       }
-    }
-  }
-
-  void _ensureInitialLockState(AppState data) {
-    if (_lockInitialized) return;
-    _lockInitialized = true;
-    if (data.settings.featureModules.securityAndPrivacyEnabled &&
-        data.settings.appLockEnabled) {
-      _locked = true;
+      final data = ref.read(appControllerProvider).asData?.value;
+      if (data != null && data.settings.onboardingComplete) {
+        unawaited(HomeWidgetBridge.updateFromState(data));
+      }
+      if (!AppLockService.isLocked && _pendingQuickAction != null) {
+        final action = _pendingQuickAction!;
+        _pendingQuickAction = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _handleQuickAction(action);
+        });
+      }
     }
   }
 
@@ -250,14 +267,10 @@ class _AppShellState extends ConsumerState<AppShell>
       final language =
           ref.read(appControllerProvider).asData?.value.settings.language ??
           AppLanguage.russian;
-      final ru = language == AppLanguage.russian;
+      final strings = Strings(language);
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
-          content: Text(
-            ru
-                ? 'Не удалось сохранить изменения. Проверьте свободное место и повторите попытку.'
-                : 'Could not save changes. Check available storage and try again.',
-          ),
+          content: Text(strings.saveFailedError),
         ),
       );
     });
@@ -268,7 +281,7 @@ class _AppShellState extends ConsumerState<AppShell>
     if (asyncState.hasError && !asyncState.hasValue) {
       final isRuError =
           WidgetsBinding.instance.platformDispatcher.locale.languageCode ==
-          'ru';
+              'ru';
       return Scaffold(
         body: Center(
           child: Padding(
@@ -284,21 +297,7 @@ class _AppShellState extends ConsumerState<AppShell>
       );
     }
     final data = asyncState.requireValue;
-    _ensureInitialLockState(data);
     final strings = Strings(data.settings.language);
-    final modules = data.settings.featureModules;
-    if (_locked &&
-        modules.securityAndPrivacyEnabled &&
-        data.settings.appLockEnabled) {
-      return AppLockScreen(
-        isRussian: strings.isRu,
-        biometricsEnabled: data.settings.biometricsEnabled,
-        lockService: _lockService,
-        onUnlocked: () {
-          if (mounted) setState(() => _locked = false);
-        },
-      );
-    }
     _scheduleShiftReminderAction();
     final pages = [
       HomePage(data: data),
@@ -351,7 +350,10 @@ class _AppShellState extends ConsumerState<AppShell>
             color: spec.surfaceElevated,
             border: Border(
               top: BorderSide(
-                color: spec.borderColor.withValues(alpha: .7),
+                color: (spec.borderWidth > 0
+                        ? spec.borderColor
+                        : Theme.of(context).colorScheme.outlineVariant)
+                    .withValues(alpha: .7),
                 width: spec.physics == MaterialPhysics.neobrutalism
                     ? spec.borderWidth
                     : 1,

@@ -48,6 +48,19 @@ class _TactilePressableState extends State<TactilePressable>
   }
 
   @override
+  void didUpdateWidget(covariant TactilePressable oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final wasInteractive =
+        oldWidget.enabled &&
+        (oldWidget.onTap != null || oldWidget.onLongPress != null);
+    final isInteractive =
+        widget.enabled && (widget.onTap != null || widget.onLongPress != null);
+    if (wasInteractive && !isInteractive && _controller.value != 0.0) {
+      _animateTo(0.0);
+    }
+  }
+
+  @override
   void dispose() {
     _controller.dispose();
     super.dispose();

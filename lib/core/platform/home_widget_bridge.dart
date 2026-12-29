@@ -17,8 +17,8 @@ class HomeWidgetBridge {
 
   static Future<void> updateFromState(AppState state) async {
     try {
-      final isRu = state.settings.language == AppLanguage.russian;
       final modules = state.settings.featureModules;
+      final isRu = state.settings.language == AppLanguage.russian;
       final designStyle = _resolveWidgetDesignStyle(state.settings);
       final themeData = AppTheme.forMode(
         state.settings.themeMode,
@@ -30,28 +30,37 @@ class HomeWidgetBridge {
               Brightness.dark;
       final isDark = state.settings.widgetDarkModeFollowApp ? appIsDark : true;
       final accentColor = themeData.colorScheme.primary.toARGB32();
-      final languageCode = isRu ? 'ru' : 'en';
+      final languageCode = state.settings.onboardingComplete
+          ? (isRu ? 'ru' : 'en')
+          : null;
+
+      final now = DateTime.now();
+      final monthIso = _isoMonth(now);
 
       if (!modules.homeWidgetEnabled) {
-        await _channel.invokeMethod<void>('updateWidgets', {
+        final payload = <String, Object?>{
           'enabled': false,
-          'language': languageCode,
           'style': designStyle.name,
           'isDark': isDark,
           'accentColor': accentColor,
           'title': 'Aperture Grafik',
+          'monthIso': monthIso,
+          'hasGoal': false,
           'shiftLine': isRu
               ? 'Виджет отключён в настройках'
               : 'Widget disabled in settings',
           'moneyLine': '',
           'payoutLine': '',
-        });
+        };
+        if (languageCode != null) {
+          payload['language'] = languageCode;
+        }
+        await _channel.invokeMethod<void>('updateWidgets', payload);
         return;
       }
 
       const finance = FinanceService();
       const scheduleService = ScheduleService();
-      final now = DateTime.now();
       final today = DateTime(now.year, now.month, now.day);
       final activeWorkplaceId = modules.multiWorkplaceEnabled
           ? state.settings.activeWorkplaceId
@@ -70,10 +79,13 @@ class HomeWidgetBridge {
         workplaceId: activeWorkplaceId,
       );
 
-      List<Shift> shiftsForDay(DateTime day) => state.shifts.where((s) {
-        if (activeWorkplaceId != null && s.workplaceId != activeWorkplaceId) {
-          return false;
-        }
+      // Respect DataVisibilityMode (combined / offlineOnly / onlineOnly) and workplace filter.
+      final scopedVisibleShifts = finance.visibleShifts(
+        state,
+        workplaceId: activeWorkplaceId,
+      );
+
+      List<Shift> shiftsForDay(DateTime day) => scopedVisibleShifts.where((s) {
         return s.date.year == day.year &&
             s.date.month == day.month &&
             s.date.day == day.day;
@@ -81,9 +93,9 @@ class HomeWidgetBridge {
 
       final locale = isRu ? 'ru_RU' : 'en_US';
 
-      // Build 7-day calendar strip starting today using real shifts + template fallback.
+      // Build a 21-day rolling window (today..today+20) so the native 7-day strip stays fresh offline.
       final calendarDays = <Map<String, Object>>[];
-      for (var offset = 0; offset < 7; offset++) {
+      for (var offset = 0; offset < 21; offset++) {
         final day = today.add(Duration(days: offset));
         final dayShifts = shiftsForDay(day);
         final (kindStr, isWork) = _calendarKindForDay(
@@ -91,10 +103,11 @@ class HomeWidgetBridge {
           dayShifts: dayShifts,
           schedule: schedule,
           scheduleService: scheduleService,
+          visibilityMode: state.settings.dataVisibilityMode,
         );
         calendarDays.add({
           'dateIso': _isoDate(day),
-          'weekday': DateFormat('EE', locale).format(day),
+          'weekday': _shortWeekday(day, locale),
           'dayNumber': '${day.day}',
           'kind': kindStr,
           'isWork': isWork,
@@ -102,13 +115,14 @@ class HomeWidgetBridge {
         });
       }
 
-      // Resolve next working shift taking real shifts & absences into account.
+      // Resolve next working shift taking real visible shifts, absences & DataVisibilityMode into account.
       final nextShiftInfo = _resolveNextShift(
         today: today,
         now: now,
         shiftsForDay: shiftsForDay,
         schedule: schedule,
         scheduleService: scheduleService,
+        visibilityMode: state.settings.dataVisibilityMode,
       );
       final String shiftStatus;
       final String shiftDateIso;
@@ -139,12 +153,9 @@ class HomeWidgetBridge {
             : 'Shift: ${DateFormat('MM/dd (EE)', locale).format(nextDay)} $shiftTime';
       }
 
-      // Honest month earnings & hours: working shifts in current month up to today.
-      final monthShifts = state.shifts.where((s) {
+      // Honest month earnings & hours: visible working shifts in current month up to today.
+      final monthShifts = scopedVisibleShifts.where((s) {
         if (!s.kind.isWorking) return false;
-        if (activeWorkplaceId != null && s.workplaceId != activeWorkplaceId) {
-          return false;
-        }
         final d = DateTime(s.date.year, s.date.month, s.date.day);
         return d.year == now.year && d.month == now.month && !d.isAfter(today);
       }).toList();
@@ -159,7 +170,9 @@ class HomeWidgetBridge {
       final workedHoursStr = isRu
           ? '${monthWorkedHours.toStringAsFixed(1)} ч'
           : '${monthWorkedHours.toStringAsFixed(1)}h';
-      final shiftsCountStr = '${monthShifts.length}';
+      final shiftsCountStr = isRu
+          ? '${monthShifts.length} см.'
+          : '${monthShifts.length} sh.';
 
       final mode = state.settings.widgetPrivacyMode;
       final privacyModeStr = switch (mode) {
@@ -213,7 +226,8 @@ class HomeWidgetBridge {
         payoutLine = '$nextPayoutLabel: $payoutFormatted ($nextPayoutDateStr)';
       }
 
-      // Active goal snapshot
+      // Active goal snapshot scoped cleanly to activeWorkplaceId and privacy policy.
+      var hasGoal = false;
       var goalProgressValue = 0.0;
       var goalText = '';
       var goalRemaining = '';
@@ -224,43 +238,53 @@ class HomeWidgetBridge {
             : (state.goals
                       .where((g) => g.workplaceId == activeWorkplaceId)
                       .firstOrNull ??
-                  state.goals.first);
-        final progress = finance.calculateGoalProgress(activeGoal, state, now);
-        goalProgressValue = progress.percent.clamp(0.0, 1.0);
-        goalText = activeGoal.title;
-        if (mode == WidgetPrivacyMode.scheduleOnly) {
-          goalRemaining = '';
-          paceText = '';
-        } else if (hideMoney) {
-          goalRemaining = '•••• ${currency.symbol}';
-          paceText = '••••';
-        } else if (progress.isCompleted) {
-          goalRemaining = isRu ? 'Достигнута' : 'Reached';
-          paceText = '100%';
-        } else {
-          goalRemaining = formatMoneyMinor(
-            progress.remainingMinor,
-            currency: currency,
-            isRussian: isRu,
-          );
-          final perShift = formatMoneyMinor(
-            progress.neededPerShiftMinor,
-            currency: currency,
-            isRussian: isRu,
-          );
-          paceText = isRu ? '$perShift/см.' : '$perShift/shift';
+                  state.goals.where((g) => g.workplaceId == null).firstOrNull);
+        if (activeGoal != null) {
+          hasGoal = true;
+          if (mode == WidgetPrivacyMode.scheduleOnly) {
+            goalProgressValue = 0.0;
+            goalText = '';
+            goalRemaining = '';
+            paceText = '';
+          } else if (hideMoney) {
+            // Hide both goal progress bar and target title when privacy lock/mask is active.
+            goalProgressValue = 0.0;
+            goalText = '';
+            goalRemaining = '•••• ${currency.symbol}';
+            paceText = '••••';
+          } else {
+            final progress = finance.calculateGoalProgress(activeGoal, state, now);
+            goalProgressValue = progress.percent.clamp(0.0, 1.0);
+            goalText = activeGoal.title;
+            if (progress.isCompleted) {
+              goalRemaining = isRu ? 'Достигнута' : 'Reached';
+              paceText = '100%';
+            } else {
+              goalRemaining = formatMoneyMinor(
+                progress.remainingMinor,
+                currency: currency,
+                isRussian: isRu,
+              );
+              final perShift = formatMoneyMinor(
+                progress.neededPerShiftMinor,
+                currency: currency,
+                isRussian: isRu,
+              );
+              paceText = isRu ? '$perShift/см.' : '$perShift/shift';
+            }
+          }
         }
       }
 
-      await _channel.invokeMethod<void>('updateWidgets', {
+      final payload = <String, Object?>{
         'enabled': true,
         'privacyMode': privacyModeStr,
         'hideMoney': hideMoney,
-        'language': languageCode,
         'style': designStyle.name,
         'isDark': isDark,
         'accentColor': accentColor,
         'title': 'Aperture Grafik',
+        'monthIso': monthIso,
         'shiftStatus': shiftStatus,
         'shiftDateIso': shiftDateIso,
         'shiftTime': shiftTime,
@@ -274,12 +298,18 @@ class HomeWidgetBridge {
         'payoutLine': payoutLine,
         'workedHours': workedHoursStr,
         'shiftsCount': shiftsCountStr,
+        'hasGoal': hasGoal,
         'goalProgress': goalProgressValue,
         'goalText': goalText,
         'goalRemaining': goalRemaining,
         'paceText': paceText,
         'calendarDays': calendarDays,
-      });
+      };
+      if (languageCode != null) {
+        payload['language'] = languageCode;
+      }
+
+      await _channel.invokeMethod<void>('updateWidgets', payload);
     } catch (_) {
       // Safe no-op on tests / unsupported platforms
     }
@@ -302,6 +332,7 @@ class HomeWidgetBridge {
     required List<Shift> dayShifts,
     required Schedule schedule,
     required ScheduleService scheduleService,
+    required DataVisibilityMode visibilityMode,
   }) {
     if (dayShifts.isNotEmpty) {
       final primary =
@@ -315,7 +346,8 @@ class HomeWidgetBridge {
         ShiftKind.dayOff || ShiftKind.swap || ShiftKind.missed => ('off', false),
       };
     }
-    if (scheduleService.isWorkDay(schedule, day)) {
+    if (visibilityMode != DataVisibilityMode.onlineOnly &&
+        scheduleService.isWorkDay(schedule, day)) {
       return ('work', true);
     }
     return ('rest', false);
@@ -327,6 +359,7 @@ class HomeWidgetBridge {
     required List<Shift> Function(DateTime day) shiftsForDay,
     required Schedule schedule,
     required ScheduleService scheduleService,
+    required DataVisibilityMode visibilityMode,
   }) {
     for (var offset = 0; offset < 370; offset++) {
       final candidate = today.add(Duration(days: offset));
@@ -351,7 +384,8 @@ class HomeWidgetBridge {
         );
       }
 
-      if (scheduleService.isWorkDay(schedule, candidate)) {
+      if (visibilityMode != DataVisibilityMode.onlineOnly &&
+          scheduleService.isWorkDay(schedule, candidate)) {
         return (
           candidate,
           schedule.start.format(),
@@ -362,11 +396,24 @@ class HomeWidgetBridge {
     return null;
   }
 
+  static String _shortWeekday(DateTime day, String locale) {
+    final raw = DateFormat('EE', locale).format(day).replaceAll('.', '').trim();
+    if (raw.isEmpty) return '';
+    final two = raw.length <= 2 ? raw : raw.substring(0, 2);
+    return two[0].toUpperCase() + two.substring(1).toLowerCase();
+  }
+
   static String _isoDate(DateTime d) {
     final y = d.year.toString().padLeft(4, '0');
     final m = d.month.toString().padLeft(2, '0');
     final day = d.day.toString().padLeft(2, '0');
     return '$y-$m-$day';
+  }
+
+  static String _isoMonth(DateTime d) {
+    final y = d.year.toString().padLeft(4, '0');
+    final m = d.month.toString().padLeft(2, '0');
+    return '$y-$m';
   }
 
   static String _hhMm(DateTime dt) {

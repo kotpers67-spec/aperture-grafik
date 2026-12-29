@@ -230,7 +230,11 @@ class StyleSpec extends ThemeExtension<StyleSpec> {
             : Colors.white.withValues(alpha: 0.78);
         final border = isDark
             ? Colors.white.withValues(alpha: 0.22)
-            : Colors.white.withValues(alpha: 0.85);
+            : Color.lerp(
+                const Color(0xFF475569),
+                primary,
+                0.25,
+              )!.withValues(alpha: 0.24);
         return StyleSpec(
           physics: MaterialPhysics.liquidGlass,
           displayNameRu: 'Жидкое стекло',
@@ -467,7 +471,9 @@ class StyleSpec extends ThemeExtension<StyleSpec> {
           elementGap: 14,
           densityScale: 1.04,
           borderWidth: 0,
-          borderColor: Colors.transparent,
+          borderColor: isDark
+              ? const Color(0x24FFFFFF)
+              : const Color(0x24000000),
           highlightBorderColor: primary.withValues(alpha: 0.45),
           surfaceCanvas: base,
           surfaceCard: card,

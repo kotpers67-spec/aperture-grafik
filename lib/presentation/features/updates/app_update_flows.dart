@@ -14,7 +14,7 @@ import '../../../domain/update_backup_service.dart';
 import '../../../domain/update_service.dart';
 import '../../shared/app_ui_helpers.dart';
 
-const String _fallbackAppVersion = '0.6.6';
+const String _fallbackAppVersion = '0.6.8';
 
 Future<void> silentCheckUpdates(
   BuildContext context, {
@@ -29,13 +29,15 @@ Future<void> silentCheckUpdates(
     final currentVersion = packageInfo?.version ?? _fallbackAppVersion;
 
     const updateService = UpdateService();
-    final release = await updateService.checkForUpdates(
+    final result = await updateService.checkForUpdatesResult(
       currentVersion: currentVersion,
+      currentBuildNumber: packageInfo?.buildNumber,
     );
 
+    final release = result.release;
     if (!isMounted() ||
+        !result.isUpdateAvailable ||
         release == null ||
-        !release.isNewer ||
         !context.mounted) {
       return;
     }
@@ -82,30 +84,35 @@ Future<void> handleCheckUpdates(
   );
 
   const updateService = UpdateService();
-  AppReleaseInfo? release;
+  UpdateCheckResult result;
   try {
-    release = await updateService.checkForUpdates(
+    result = await updateService.checkForUpdatesResult(
       currentVersion: currentVersion,
+      currentBuildNumber: packageInfo?.buildNumber,
     );
-  } catch (_) {}
+  } catch (error) {
+    result = UpdateCheckResult(
+      status: UpdateCheckStatus.error,
+      errorMessage: error.toString(),
+    );
+  }
 
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).hideCurrentSnackBar();
 
-  if (release == null) {
+  if (result.hasError) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          strings.isRu
-              ? '\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u043f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c \u043e\u0431\u043d\u043e\u0432\u043b\u0435\u043d\u0438\u044f. \u041f\u0440\u043e\u0432\u0435\u0440\u044c\u0442\u0435 \u0441\u0435\u0442\u044c.'
-              : 'Could not check for updates. Check your connection.',
-        ),
+        content: Text(strings.updateCheckFailed),
         behavior: SnackBarBehavior.floating,
+        backgroundColor: Theme.of(context).colorScheme.error,
       ),
     );
     return;
   }
-  if (!release.isNewer) {
+
+  final release = result.release;
+  if (!result.isUpdateAvailable || release == null) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -184,56 +191,79 @@ Future<void> promptUpdate(
 
   if (proceed != true || !context.mounted) return;
 
+  final rootNavigator = Navigator.of(context, rootNavigator: true);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final errorColor = Theme.of(context).colorScheme.error;
+
   final progressNotifier = ValueNotifier<DownloadProgress>(
     const DownloadProgress(fraction: 0.0, receivedBytes: 0, totalBytes: 0),
   );
   final progressTitle = ValueNotifier<String>(strings.downloadingUpdate);
 
-  showDialog<void>(
-    context: context,
-    barrierDismissible: false,
-    builder: (progressContext) => PopScope(
-      canPop: false,
-      child: AlertDialog(
-        title: ValueListenableBuilder<String>(
-          valueListenable: progressTitle,
-          builder: (context, title, _) => Text(title),
-        ),
-        content: ValueListenableBuilder<DownloadProgress>(
-          valueListenable: progressNotifier,
-          builder: (context, progress, _) {
-            final percent = progress.fraction >= 0
-                ? (progress.fraction * 100).toInt().clamp(0, 100)
-                : null;
-            final eta = progress.etaString(strings.isRu);
-            final statusText = percent != null
-                ? (eta.isNotEmpty
-                      ? '$percent% · ${strings.timeRemaining(eta)}'
-                      : '$percent%')
-                : strings.downloadingUpdate;
+  BuildContext? progressDialogContext;
+  var progressDialogOpen = true;
 
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                LinearProgressIndicator(
-                  value: progress.fraction >= 0 ? progress.fraction : null,
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  statusText,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
+  void closeProgressDialog() {
+    if (!progressDialogOpen) return;
+    progressDialogOpen = false;
+    final dCtx = progressDialogContext;
+    if (dCtx != null && dCtx.mounted) {
+      Navigator.of(dCtx, rootNavigator: true).pop();
+    } else if (rootNavigator.mounted && rootNavigator.canPop()) {
+      rootNavigator.pop();
+    }
+  }
+
+  unawaited(
+    showDialog<void>(
+      context: context,
+      useRootNavigator: true,
+      barrierDismissible: false,
+      builder: (progressContext) {
+        progressDialogContext = progressContext;
+        return PopScope(
+          canPop: false,
+          child: AlertDialog(
+            title: ValueListenableBuilder<String>(
+              valueListenable: progressTitle,
+              builder: (context, title, _) => Text(title),
+            ),
+            content: ValueListenableBuilder<DownloadProgress>(
+              valueListenable: progressNotifier,
+              builder: (context, progress, _) {
+                final percent = progress.fraction >= 0
+                    ? (progress.fraction * 100).toInt().clamp(0, 100)
+                    : null;
+                final eta = progress.etaString(strings.isRu);
+                final statusText = percent != null
+                    ? (eta.isNotEmpty
+                          ? '$percent% · ${strings.timeRemaining(eta)}'
+                          : '$percent%')
+                    : strings.downloadingUpdate;
+
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    LinearProgressIndicator(
+                      value: progress.fraction >= 0 ? progress.fraction : null,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      statusText,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        );
+      },
     ),
   );
 
-  var progressDialogOpen = true;
   try {
     final targetPath = await updateService.getLocalApkPath();
     var lastNotifPercent = -5;
@@ -296,44 +326,44 @@ Future<void> promptUpdate(
 
     await NotificationService.instance.showDownloadCompleted(
       isRussian: strings.isRu,
+      apkPath: targetPath,
     );
 
-    if (context.mounted) {
-      Navigator.pop(context);
-      progressDialogOpen = false;
-      final result = await updateService.installApk(targetPath);
-      if (result.type != ResultType.done && context.mounted) {
-        final isPermDenied = result.type == ResultType.permissionDenied;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              strings.isRu
-                  ? 'Не удалось открыть установщик: ${result.message}. Разрешите установку неизвестных приложений для Aperture Grafik в настройках.'
-                  : 'Could not open the installer: ${result.message}. Please enable installing unknown apps in settings.',
-            ),
-            duration: const Duration(seconds: 10),
-            action: SnackBarAction(
-              label: isPermDenied
-                  ? (strings.isRu ? 'Настройки' : 'Settings')
-                  : (strings.isRu ? 'Повторить' : 'Retry'),
-              onPressed: () async {
-                if (isPermDenied) {
-                  await updateService.openUnknownAppSourcesSettings();
-                } else {
-                  await updateService.installApk(targetPath);
-                }
-              },
-            ),
-            backgroundColor: Theme.of(context).colorScheme.error,
+    closeProgressDialog();
+    final result = await updateService.installApk(targetPath);
+    if (result.type != ResultType.done &&
+        messenger != null &&
+        messenger.mounted) {
+      final isPermDenied = result.type == ResultType.permissionDenied;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            strings.isRu
+                ? 'Не удалось открыть установщик: ${result.message}. Разрешите установку неизвестных приложений для Aperture Grafik в настройках.'
+                : 'Could not open the installer: ${result.message}. Please enable installing unknown apps in settings.',
           ),
-        );
-      }
+          duration: const Duration(seconds: 10),
+          action: SnackBarAction(
+            label: isPermDenied
+                ? (strings.isRu ? 'Настройки' : 'Settings')
+                : (strings.isRu ? 'Повторить' : 'Retry'),
+            onPressed: () async {
+              if (isPermDenied) {
+                await updateService.openUnknownAppSourcesSettings();
+              } else {
+                await updateService.installApk(targetPath);
+              }
+            },
+          ),
+          backgroundColor: errorColor,
+        ),
+      );
     }
   } catch (e) {
     await NotificationService.instance.cancelDownloadNotification();
-    if (context.mounted) {
-      if (progressDialogOpen) Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(
+    closeProgressDialog();
+    if (messenger != null && messenger.mounted) {
+      messenger.showSnackBar(
         SnackBar(
           content: Text(
             e is PreUpdateBackupException
@@ -342,11 +372,12 @@ Future<void> promptUpdate(
                       : 'Could not save the backup. Installation was cancelled: ${e.cause}')
                 : '${strings.updateFailed}: $e',
           ),
-          backgroundColor: Theme.of(context).colorScheme.error,
+          backgroundColor: errorColor,
         ),
       );
     }
   } finally {
+    closeProgressDialog();
     progressNotifier.dispose();
     progressTitle.dispose();
   }

@@ -115,7 +115,7 @@ class _WhatIfSimulatorSheetState extends ConsumerState<_WhatIfSimulatorSheet> {
     });
   }
 
-  List<Shift> _buildHypotheticalShifts({
+  ({List<Shift> shifts, List<String> deletedIds}) _buildHypotheticalPlan({
     required AppState state,
     required Schedule schedule,
     required PaymentSettings payment,
@@ -127,32 +127,121 @@ class _WhatIfSimulatorSheetState extends ConsumerState<_WhatIfSimulatorSheet> {
         _selectedKind.isWorking && payment.trackRevenue
         ? _parseMinor(_revenueCtrl.text)
         : 0;
-    final perShiftEarnings = _finance.earnings(
-      revenueMinor: revenueMinor,
-      payment: payment,
-      kind: _selectedKind,
-      workedHours: _expectedHours,
-    );
 
     final sortedDays = _selectedDays.toList()..sort();
     final result = <Shift>[];
+    final deletedIds = <String>[];
     for (final d in sortedDays) {
-      final start = _scheduleService.startAt(schedule, d);
-      final end = start.add(Duration(minutes: (_expectedHours * 60).round()));
-      final existing = state.shifts.where((s) {
+      final dayExisting = state.shifts.where((s) {
         if (workplaceId != null && s.workplaceId != workplaceId) return false;
         return _sameDay(s.date, d);
-      }).firstOrNull;
+      }).toList();
 
-      final shouldOverrideExisting =
-          !_selectedKind.isWorking && existing != null;
-      final id = shouldOverrideExisting
-          ? existing.id
-          : (forCommit ? '' : 'sim_${d.year}_${d.month}_${d.day}');
+      if (!_selectedKind.isWorking && dayExisting.isNotEmpty) {
+        for (var i = 0; i < dayExisting.length; i++) {
+          final existing = dayExisting[i];
+          final targetWpId = existing.workplaceId ?? workplaceId;
+          final wpSchedule = _finance.scheduleForWorkplace(state, targetWpId);
+          final wpPayment = _finance.paymentForWorkplace(state, targetWpId);
+          final start = _scheduleService.startAt(wpSchedule, d);
+          final end = start.add(
+            Duration(minutes: (_expectedHours * 60).round()),
+          );
+          final perShiftEarnings = _finance.earnings(
+            revenueMinor: 0,
+            payment: wpPayment,
+            kind: _selectedKind,
+            workedHours: _expectedHours,
+          );
+          if (i == 0 || !forCommit) {
+            result.add(
+              Shift(
+                id: existing.id,
+                date: d,
+                kind: _selectedKind,
+                actualStart: start,
+                actualEnd: end,
+                colleagueIds: existing.colleagueIds,
+                revenueMinor: 0,
+                earningsMinor: i == 0 ? perShiftEarnings : 0,
+                comment: existing.comment,
+                workplaceId: targetWpId,
+                createdAt: existing.createdAt,
+                updatedAt: now,
+              ),
+            );
+          } else {
+            deletedIds.add(existing.id);
+          }
+        }
+        continue;
+      }
 
+      if (_selectedKind.isWorking &&
+          dayExisting.isNotEmpty &&
+          dayExisting.every((s) => !s.kind.isWorking)) {
+        for (var i = 0; i < dayExisting.length; i++) {
+          final existing = dayExisting[i];
+          final targetWpId = existing.workplaceId ?? workplaceId;
+          final wpSchedule = _finance.scheduleForWorkplace(state, targetWpId);
+          final wpPayment = _finance.paymentForWorkplace(state, targetWpId);
+          final start = _scheduleService.startAt(wpSchedule, d);
+          final end = start.add(
+            Duration(minutes: (_expectedHours * 60).round()),
+          );
+          final wpRevMinor = wpPayment.trackRevenue
+              ? _parseMinor(_revenueCtrl.text)
+              : 0;
+          final perShiftEarnings = _finance.earnings(
+            revenueMinor: wpRevMinor,
+            payment: wpPayment,
+            kind: _selectedKind,
+            workedHours: _expectedHours,
+          );
+          if (i == 0) {
+            result.add(
+              Shift(
+                id: existing.id,
+                date: d,
+                kind: _selectedKind,
+                actualStart: start,
+                actualEnd: end,
+                colleagueIds: existing.colleagueIds,
+                revenueMinor: wpRevMinor,
+                earningsMinor: i == 0 ? perShiftEarnings : 0,
+                comment: existing.comment,
+                workplaceId: targetWpId,
+                createdAt: existing.createdAt,
+                updatedAt: now,
+              ),
+            );
+          } else if (forCommit) {
+            deletedIds.add(existing.id);
+          } else {
+            // Neutralize duplicate non-working split records in preview.
+            result.add(
+              existing.copyWith(
+                revenueMinor: 0,
+                earningsMinor: 0,
+                updatedAt: now,
+              ),
+            );
+          }
+        }
+        continue;
+      }
+
+      final start = _scheduleService.startAt(schedule, d);
+      final end = start.add(Duration(minutes: (_expectedHours * 60).round()));
+      final perShiftEarnings = _finance.earnings(
+        revenueMinor: revenueMinor,
+        payment: payment,
+        kind: _selectedKind,
+        workedHours: _expectedHours,
+      );
       result.add(
         Shift(
-          id: id,
+          id: forCommit ? '' : 'sim_${d.year}_${d.month}_${d.day}',
           date: d,
           kind: _selectedKind,
           actualStart: start,
@@ -167,7 +256,7 @@ class _WhatIfSimulatorSheetState extends ConsumerState<_WhatIfSimulatorSheet> {
         ),
       );
     }
-    return result;
+    return (shifts: result, deletedIds: deletedIds);
   }
 
   ({int advanceMinor, int salaryMinor}) _computeMonthSplit({
@@ -272,24 +361,39 @@ class _WhatIfSimulatorSheetState extends ConsumerState<_WhatIfSimulatorSheet> {
 
     setState(() => _committing = true);
     try {
-      final shiftsToCommit = _buildHypotheticalShifts(
+      final plan = _buildHypotheticalPlan(
         state: state,
         schedule: schedule,
         payment: payment,
         workplaceId: workplaceId,
         forCommit: true,
       );
-      await ref
-          .read(appControllerProvider.notifier)
-          .bulkSaveShifts(shiftsToCommit);
+      if (plan.shifts.isEmpty && plan.deletedIds.isEmpty) {
+        return;
+      }
+      final controller = ref.read(appControllerProvider.notifier);
+      var allDeleted = true;
+      for (final delId in plan.deletedIds) {
+        final deleted = await controller.deleteShift(delId);
+        if (!deleted) allDeleted = false;
+      }
+      final saved = plan.shifts.isEmpty
+          ? true
+          : await controller.bulkSaveShifts(plan.shifts);
       if (!mounted) return;
       final messenger = ScaffoldMessenger.maybeOf(context);
+      if (!allDeleted || !saved) {
+        messenger?.showSnackBar(
+          SnackBar(content: Text(strings.saveFailedError)),
+        );
+        return;
+      }
       messenger?.showSnackBar(
         SnackBar(
           content: Text(
             isRu
-                ? 'Сохранено смен в график: ${shiftsToCommit.length}'
-                : 'Added shifts to schedule: ${shiftsToCommit.length}',
+                ? 'Сохранено смен в график: ${plan.shifts.length}'
+                : 'Added shifts to schedule: ${plan.shifts.length}',
           ),
         ),
       );
@@ -348,13 +452,13 @@ class _WhatIfSimulatorSheetState extends ConsumerState<_WhatIfSimulatorSheet> {
         _initHoursFromSchedule(activeSchedule);
 
         final now = DateTime.now();
-        final hypotheticalShifts = _buildHypotheticalShifts(
+        final hypotheticalShifts = _buildHypotheticalPlan(
           state: state,
           schedule: activeSchedule,
           payment: activePayment,
           workplaceId: activeWorkplaceId,
           forCommit: false,
-        );
+        ).shifts;
 
         final liveSim = _finance.simulatePayouts(
           state: state,
@@ -412,16 +516,23 @@ class _WhatIfSimulatorSheetState extends ConsumerState<_WhatIfSimulatorSheet> {
             ? rawMonthTitle
             : '${rawMonthTitle[0].toUpperCase()}${rawMonthTitle.substring(1)}';
 
+        final hasVisibleBorder = spec.borderWidth > 0 && spec.borderColor.a > 0;
+        final safeBorderColor = hasVisibleBorder
+            ? spec.borderColor
+            : scheme.outlineVariant.withValues(alpha: 0.45);
+
         Widget sheet = Container(
           constraints: BoxConstraints(maxHeight: screenHeight * 0.92),
           decoration: BoxDecoration(
             color: spec.surfaceOverlay,
             borderRadius: sheetRadius,
-            border: Border(
-              top: BorderSide(color: spec.borderColor, width: borderW),
-              left: BorderSide(color: spec.borderColor, width: borderW),
-              right: BorderSide(color: spec.borderColor, width: borderW),
-            ),
+            border: hasVisibleBorder
+                ? Border(
+                    top: BorderSide(color: spec.borderColor, width: borderW),
+                    left: BorderSide(color: spec.borderColor, width: borderW),
+                    right: BorderSide(color: spec.borderColor, width: borderW),
+                  )
+                : null,
             boxShadow: spec.floatingShadows,
           ),
           child: SafeArea(
@@ -601,6 +712,7 @@ class _WhatIfSimulatorSheetState extends ConsumerState<_WhatIfSimulatorSheet> {
                           isRu: isRu,
                           currency: currency,
                           hidden: hidden,
+                          payoutCycle: activePayment.payoutCycle,
                           baselineAdvance: baselineSplit.advanceMinor,
                           simulatedAdvance: simulatedSplit.advanceMinor,
                           baselineSalary: baselineSplit.salaryMinor,
@@ -624,7 +736,7 @@ class _WhatIfSimulatorSheetState extends ConsumerState<_WhatIfSimulatorSheet> {
                   decoration: BoxDecoration(
                     border: Border(
                       top: BorderSide(
-                        color: spec.borderColor.withValues(alpha: 0.7),
+                        color: safeBorderColor.withValues(alpha: 0.7),
                         width: borderW,
                       ),
                     ),
@@ -797,7 +909,9 @@ class _WhatIfSimulatorSheetState extends ConsumerState<_WhatIfSimulatorSheet> {
               ),
               _LegendItem(
                 color: spec.surfaceElevated,
-                borderColor: spec.borderColor,
+                borderColor: spec.borderWidth > 0 && spec.borderColor.a > 0
+                    ? spec.borderColor
+                    : scheme.outlineVariant.withValues(alpha: 0.55),
                 label: isRu ? 'По шаблону' : 'Template day',
               ),
             ],
@@ -834,6 +948,10 @@ class _WhatIfSimulatorSheetState extends ConsumerState<_WhatIfSimulatorSheet> {
     final isToday = _sameDay(date, today);
     final radius = BorderRadius.circular(spec.controlRadius);
 
+    final hasVisibleBorder = spec.borderWidth > 0 && spec.borderColor.a > 0;
+    final baseBorder = hasVisibleBorder
+        ? spec.borderColor
+        : scheme.outlineVariant;
     final Color bg;
     final Color fg;
     final Color borderColor;
@@ -848,11 +966,11 @@ class _WhatIfSimulatorSheetState extends ConsumerState<_WhatIfSimulatorSheet> {
     } else if (planned) {
       bg = spec.surfaceElevated;
       fg = scheme.onSurfaceVariant;
-      borderColor = spec.borderColor;
+      borderColor = baseBorder;
     } else {
       bg = spec.surfaceCard;
       fg = scheme.onSurface;
-      borderColor = spec.borderColor.withValues(alpha: 0.65);
+      borderColor = baseBorder.withValues(alpha: 0.65);
     }
 
     return TactilePressable(
@@ -1066,6 +1184,7 @@ class _WhatIfSimulatorSheetState extends ConsumerState<_WhatIfSimulatorSheet> {
     required bool isRu,
     required Currency currency,
     required bool hidden,
+    required PayoutCycle payoutCycle,
     required int baselineAdvance,
     required int simulatedAdvance,
     required int baselineSalary,
@@ -1105,18 +1224,44 @@ class _WhatIfSimulatorSheetState extends ConsumerState<_WhatIfSimulatorSheet> {
           ],
         ),
         SizedBox(height: spec.elementGap * 0.75),
-        _ComparisonCard(
-          title: strings.advance,
-          icon: Icons.payments_outlined,
-          baselineMinor: baselineAdvance,
-          simulatedMinor: simulatedAdvance,
-          deltaMinor: simulatedAdvance - baselineAdvance,
-          currency: currency,
-          isRu: isRu,
-          hidden: hidden,
-          strings: strings,
-        ),
-        SizedBox(height: spec.elementGap * 0.65),
+        if (payoutCycle == PayoutCycle.twiceMonthly) ...[
+          _ComparisonCard(
+            title: strings.advance,
+            icon: Icons.payments_outlined,
+            baselineMinor: baselineAdvance,
+            simulatedMinor: simulatedAdvance,
+            deltaMinor: simulatedAdvance - baselineAdvance,
+            currency: currency,
+            isRu: isRu,
+            hidden: hidden,
+            strings: strings,
+          ),
+          SizedBox(height: spec.elementGap * 0.65),
+        ] else ...[
+          CraftCard(
+            child: Row(
+              children: [
+                Icon(
+                  Icons.info_outline_rounded,
+                  size: 18,
+                  color: scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    isRu
+                        ? 'Для цикла «${strings.payoutCycleName(payoutCycle)}» аванс не выделяется — всё входит в расчёт выплаты.'
+                        : 'Advance split is disabled for the "${strings.payoutCycleName(payoutCycle)}" cycle.',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(height: spec.elementGap * 0.65),
+        ],
         _ComparisonCard(
           title: strings.salary,
           icon: Icons.account_balance_wallet_outlined,
@@ -1217,6 +1362,7 @@ class _ComparisonCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final mask = '•••• ${currency.symbol}';
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final String deltaText;
     final Color deltaBg;
     final Color deltaFg;
@@ -1227,8 +1373,10 @@ class _ComparisonCard extends StatelessWidget {
     } else if (deltaMinor > 0) {
       deltaText =
           '+${formatMoneyMinor(deltaMinor, currency: currency, isRussian: isRu)}';
-      deltaBg = Colors.green.withValues(alpha: 0.14);
-      deltaFg = Colors.green.shade700;
+      deltaBg = (isDark ? Colors.green.shade400 : Colors.green).withValues(
+        alpha: isDark ? 0.20 : 0.14,
+      );
+      deltaFg = isDark ? Colors.green.shade300 : Colors.green.shade800;
     } else if (deltaMinor < 0) {
       deltaText =
           '-${formatMoneyMinor(deltaMinor.abs(), currency: currency, isRussian: isRu)}';

@@ -83,7 +83,7 @@ class WorkplaceSwitcherBar extends StatelessWidget {
               decoration: BoxDecoration(
                 color: style.surfaceElevated,
                 borderRadius: BorderRadius.circular(style.pillRadius),
-                border: style.borderWidth > 0
+                border: style.borderWidth > 0 && style.borderColor.a > 0
                     ? Border.all(
                         color: style.borderColor,
                         width: style.borderWidth,
@@ -136,7 +136,7 @@ class _SwitcherPill extends StatelessWidget {
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(style.pillRadius),
-          border: style.borderWidth > 0
+          border: (selected || style.borderColor.a > 0) && style.borderWidth > 0
               ? Border.all(color: borderColor, width: style.borderWidth)
               : null,
           boxShadow: selected ? style.controlShadows : const [],
@@ -243,11 +243,20 @@ class _WorkplacesSheetBody extends ConsumerWidget {
     return (minor / 100.0).toStringAsFixed(2);
   }
 
-  int _parseMinor(String raw) {
-    final normalized = raw.trim().replaceAll(RegExp(r'\s+'), '').replaceAll(',', '.');
-    final value = double.tryParse(normalized) ?? 0.0;
-    if (!value.isFinite || value <= 0) return 0;
+  int? _parseNonNegativeMinor(String raw) {
+    final normalized = raw.replaceAll(RegExp(r'\s+'), '').replaceAll(',', '.');
+    if (normalized.isEmpty) return 0;
+    final value = double.tryParse(normalized);
+    if (value == null || !value.isFinite || value < 0) return null;
     return (value * 100).round();
+  }
+
+  double? _parseNonNegativeDouble(String raw) {
+    final normalized = raw.replaceAll(RegExp(r'\s+'), '').replaceAll(',', '.');
+    if (normalized.isEmpty) return 0.0;
+    final value = double.tryParse(normalized);
+    if (value == null || !value.isFinite || value < 0) return null;
+    return value;
   }
 
   @override
@@ -280,7 +289,7 @@ class _WorkplacesSheetBody extends ConsumerWidget {
             borderRadius: BorderRadius.vertical(
               top: Radius.circular(style.outerRadius),
             ),
-            border: style.borderWidth > 0
+            border: style.borderWidth > 0 && style.borderColor.a > 0
                 ? Border.all(
                     color: style.borderColor,
                     width: style.borderWidth,
@@ -457,17 +466,37 @@ class _WorkplacesSheetBody extends ConsumerWidget {
                                         : Icons.archive_outlined,
                                     size: 20,
                                   ),
-                                  onPressed: () {
-                                    ref
-                                        .read(appControllerProvider.notifier)
+                                  onPressed: () async {
+                                    final controller = ref.read(
+                                      appControllerProvider.notifier,
+                                    );
+                                    final nextArchived = !wp.archived;
+                                    final saved = await controller
                                         .saveWorkplace(
                                           id: wp.id,
                                           name: wp.name,
                                           colorValue: wp.colorValue,
                                           schedule: wp.schedule,
                                           payment: wp.payment,
-                                          archived: !wp.archived,
+                                          archived: nextArchived,
                                         );
+                                    if (!saved) {
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              strings.saveFailedError,
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                      return;
+                                    }
+                                    if (nextArchived && wp.id == activeId) {
+                                      await controller.setActiveWorkplace(null);
+                                    }
                                   },
                                 ),
                                 IconButton(
@@ -627,21 +656,23 @@ class _WorkplacesSheetBody extends ConsumerWidget {
                 borderRadius: BorderRadius.vertical(
                   top: Radius.circular(style.outerRadius),
                 ),
-                border: style.borderWidth > 0
+                border: style.borderWidth > 0 && style.borderColor.a > 0
                     ? Border.all(
                         color: style.borderColor,
                         width: style.borderWidth,
                       )
                     : null,
               ),
-              padding: EdgeInsets.fromLTRB(
-                style.cardPadding,
-                style.cardPadding,
-                style.cardPadding,
-                style.cardPadding + bottomInset,
-              ),
-              child: SingleChildScrollView(
-                child: Column(
+              child: SafeArea(
+                top: false,
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(
+                    style.cardPadding,
+                    style.cardPadding,
+                    style.cardPadding,
+                    style.cardPadding + bottomInset,
+                  ),
+                  child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -689,10 +720,20 @@ class _WorkplacesSheetBody extends ConsumerWidget {
                                 ),
                               );
                               if (confirmed == true) {
-                                await ref
+                                if (!ctx.mounted) return;
+                                final deleted = await ref
                                     .read(appControllerProvider.notifier)
                                     .deleteWorkplace(existing.id);
-                                if (ctx.mounted) Navigator.pop(ctx);
+                                if (!ctx.mounted) return;
+                                if (!deleted) {
+                                  ScaffoldMessenger.of(ctx).showSnackBar(
+                                    SnackBar(
+                                      content: Text(strings.saveFailedError),
+                                    ),
+                                  );
+                                  return;
+                                }
+                                Navigator.pop(ctx);
                               }
                             },
                           ),
@@ -737,10 +778,16 @@ class _WorkplacesSheetBody extends ConsumerWidget {
                                     : null,
                               ),
                               child: colorValue == c
-                                  ? const Icon(
+                                  ? Icon(
                                       Icons.check_rounded,
                                       size: 16,
-                                      color: Colors.white,
+                                      color:
+                                          ThemeData.estimateBrightnessForColor(
+                                                    Color(c),
+                                                  ) ==
+                                                  Brightness.dark
+                                              ? Colors.white
+                                              : Colors.black,
                                     )
                                   : null,
                             ),
@@ -770,9 +817,8 @@ class _WorkplacesSheetBody extends ConsumerWidget {
                               selectedValue: scheduleType,
                               isRussian: isRu,
                             );
-                        if (picked != null) {
-                          setModalState(() => scheduleType = picked);
-                        }
+                        if (!ctx.mounted || picked == null) return;
+                        setModalState(() => scheduleType = picked);
                       },
                       child: Row(
                         children: [
@@ -964,10 +1010,9 @@ class _WorkplacesSheetBody extends ConsumerWidget {
                                     ],
                                     isRussian: isRu,
                                   );
-                              if (preset != null) {
-                                formulaCtrl.text = preset.formula;
-                                setModalState(() {});
-                              }
+                              if (!ctx.mounted || preset == null) return;
+                              formulaCtrl.text = preset.formula;
+                              setModalState(() {});
                             },
                           ),
                         ),
@@ -1009,9 +1054,8 @@ class _WorkplacesSheetBody extends ConsumerWidget {
                           selectedValue: payoutCycle,
                           isRussian: isRu,
                         );
-                        if (picked != null) {
-                          setModalState(() => payoutCycle = picked);
-                        }
+                        if (!ctx.mounted || picked == null) return;
+                        setModalState(() => payoutCycle = picked);
                       },
                       child: Row(
                         children: [
@@ -1154,6 +1198,19 @@ class _WorkplacesSheetBody extends ConsumerWidget {
                           );
                           return;
                         }
+                        if (scheduleType == ScheduleType.weekdays &&
+                            weekdays.isEmpty) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                isRu
+                                    ? 'Выберите хотя бы один день недели'
+                                    : 'Select at least one weekday',
+                              ),
+                            ),
+                          );
+                          return;
+                        }
                         if (salaryMode == SalaryCalculationMode.customFormula &&
                             formulaCtrl.text.trim().isNotEmpty &&
                             !formulaEngine
@@ -1170,56 +1227,95 @@ class _WorkplacesSheetBody extends ConsumerWidget {
                           );
                           return;
                         }
-                        final dailyMinor = _parseMinor(dailyCtrl.text);
-                        final hourlyMinor = _parseMinor(hourlyCtrl.text);
-                        final fixedAdvanceMinor = _parseMinor(
+                        final dailyMinor = _parseNonNegativeMinor(
+                          dailyCtrl.text,
+                        );
+                        final hourlyMinor = _parseNonNegativeMinor(
+                          hourlyCtrl.text,
+                        );
+                        final fixedAdvanceMinor = _parseNonNegativeMinor(
                           fixedAdvanceCtrl.text,
                         );
-                        final advancePercent =
-                            (int.tryParse(advancePercentCtrl.text.trim()) ??
-                                    basePayment.advancePercent)
-                                .clamp(0, 100);
-                        final percent =
-                            double.tryParse(
-                              percentCtrl.text.replaceAll(',', '.'),
-                            ) ??
-                            basePayment.revenuePercent;
-                        final rawFormula = formulaCtrl.text.trim();
+                        final percent = _parseNonNegativeDouble(
+                          percentCtrl.text,
+                        );
+                        final advPctRaw = advancePercentCtrl.text.replaceAll(
+                          RegExp(r'\s+'),
+                          '',
+                        );
+                        final parsedAdvPct = advPctRaw.isEmpty
+                            ? 0
+                            : int.tryParse(advPctRaw);
 
-                        await ref
-                            .read(appControllerProvider.notifier)
-                            .saveWorkplace(
-                              id: existing?.id,
-                              name: name,
-                              colorValue: colorValue,
-                              schedule: baseSchedule.copyWith(
-                                type: scheduleType,
-                                weekdays: weekdays,
-                                customWorkDays: customWorkDays,
-                                customRestDays: customRestDays,
+                        if (dailyMinor == null ||
+                            hourlyMinor == null ||
+                            fixedAdvanceMinor == null ||
+                            percent == null ||
+                            percent > 100 ||
+                            parsedAdvPct == null ||
+                            parsedAdvPct < 0 ||
+                            parsedAdvPct > 100) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                isRu
+                                    ? 'Проверьте числовые значения: ставки и проценты не могут быть отрицательными'
+                                    : 'Check numeric values: rates and percents cannot be negative',
                               ),
-                              payment: basePayment.copyWith(
-                                dailyRateMinor: dailyMinor,
-                                hourlyRateMinor: hourlyMinor,
-                                revenuePercent: percent.clamp(0, 100),
-                                salaryMode: salaryMode,
-                                customFormula: rawFormula.isEmpty
-                                    ? null
-                                    : rawFormula,
-                                clearCustomFormula: rawFormula.isEmpty,
-                                advanceMode: advanceMode,
-                                advancePercent: advancePercent,
-                                fixedAdvanceMinor: fixedAdvanceMinor,
-                                payoutCycle: payoutCycle,
-                                shiftWeekendPayout: shiftWeekendPayout,
-                              ),
-                              archived: archived,
-                            );
+                            ),
+                          );
+                          return;
+                        }
+                        final rawFormula = formulaCtrl.text.trim();
+                        final controller = ref.read(
+                          appControllerProvider.notifier,
+                        );
+
+                        final saved = await controller.saveWorkplace(
+                          id: existing?.id,
+                          name: name,
+                          colorValue: colorValue,
+                          schedule: baseSchedule.copyWith(
+                            type: scheduleType,
+                            weekdays: weekdays,
+                            customWorkDays: customWorkDays,
+                            customRestDays: customRestDays,
+                          ),
+                          payment: basePayment.copyWith(
+                            dailyRateMinor: dailyMinor,
+                            hourlyRateMinor: hourlyMinor,
+                            revenuePercent: percent.clamp(0, 100),
+                            salaryMode: salaryMode,
+                            customFormula: rawFormula.isEmpty
+                                ? null
+                                : rawFormula,
+                            clearCustomFormula: rawFormula.isEmpty,
+                            advanceMode: advanceMode,
+                            advancePercent: parsedAdvPct,
+                            fixedAdvanceMinor: fixedAdvanceMinor,
+                            payoutCycle: payoutCycle,
+                            shiftWeekendPayout: shiftWeekendPayout,
+                          ),
+                          archived: archived,
+                        );
+                        if (!ctx.mounted) return;
+                        if (!saved) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(content: Text(strings.saveFailedError)),
+                          );
+                          return;
+                        }
+                        if (archived &&
+                            existing != null &&
+                            state.settings.activeWorkplaceId == existing.id) {
+                          await controller.setActiveWorkplace(null);
+                        }
                         if (ctx.mounted) Navigator.pop(ctx);
                       },
                     ),
                   ],
                 ),
+              ),
               ),
             );
           },

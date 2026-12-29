@@ -70,7 +70,30 @@ class ReportService {
     final payment = finance.paymentForWorkplace(state, workplaceId);
 
     final rawEarningsMinor = shifts.fold<int>(0, (s, e) => s + e.earningsMinor);
-    final tax = finance.calculateTax(rawEarningsMinor, payment);
+    final TaxBreakdown tax;
+    if (workplaceId != null) {
+      tax = finance.calculateShiftEarningsTax(rawEarningsMinor, payment);
+    } else {
+      final byWp = <String?, int>{};
+      for (final s in shifts) {
+        byWp[s.workplaceId] = (byWp[s.workplaceId] ?? 0) + s.earningsMinor;
+      }
+      var sumGross = 0;
+      var sumTax = 0;
+      var sumNet = 0;
+      for (final entry in byWp.entries) {
+        final wpPay = finance.paymentForWorkplace(state, entry.key);
+        final tb = finance.calculateShiftEarningsTax(entry.value, wpPay);
+        sumGross += tb.grossMinor;
+        sumTax += tb.taxMinor;
+        sumNet += tb.netMinor;
+      }
+      tax = TaxBreakdown(
+        grossMinor: sumGross,
+        taxMinor: sumTax,
+        netMinor: sumNet,
+      );
+    }
     final totalHours = shifts
         .where((s) => s.kind.isWorking)
         .fold<double>(0, (s, e) => s + e.durationHours);
@@ -88,19 +111,17 @@ class ReportService {
         ? 0
         : (tax.netMinor - expensesMinor);
 
-    // Расчётный аванс за этот месяц: при pricesAreNet == true ставки смен уже
-    // указаны чистыми (tax.netMinor), поэтому не накручиваем их налогом.
-    final advanceBaseMinor = payment.pricesAreNet
-        ? tax.netMinor
-        : tax.grossMinor;
-    final estimatedAdvanceBase = _estimateAdvanceForMonth(
-      shifts,
-      payment,
-      advanceBaseMinor,
-    );
-    final estimatedAdvanceMinor = payment.pricesAreNet
-        ? estimatedAdvanceBase
-        : finance.calculateTax(estimatedAdvanceBase, payment).netMinor;
+    // Расчётный аванс применим только для цикла «2 раза в месяц».
+    final int estimatedAdvanceMinor;
+    if (payment.payoutCycle != PayoutCycle.twiceMonthly) {
+      estimatedAdvanceMinor = 0;
+    } else {
+      estimatedAdvanceMinor = _estimateAdvanceForMonth(
+        shifts,
+        payment,
+        tax.netMinor,
+      );
+    }
 
     final advancePaidMinor = payouts
         .where((p) => p.kind == PayoutKind.advance)
@@ -156,16 +177,18 @@ class ReportService {
   int _estimateAdvanceForMonth(
     List<Shift> shifts,
     PaymentSettings payment,
-    int periodEarningsMinor,
+    int netMonthEarningsMinor,
   ) {
     switch (payment.advanceMode) {
       case AdvanceCalculationMode.percent:
-        return (periodEarningsMinor * (payment.advancePercent / 100.0)).round();
+        return (netMonthEarningsMinor * (payment.advancePercent.clamp(0, 100) / 100.0))
+            .round();
       case AdvanceCalculationMode.shiftsWorked:
       case AdvanceCalculationMode.hourly:
-        return shifts
+        final periodRaw = shifts
             .where((s) => s.date.day <= payment.advanceDay)
             .fold<int>(0, (sum, s) => sum + s.earningsMinor);
+        return finance.calculateShiftEarningsTax(periodRaw, payment).netMinor;
       case AdvanceCalculationMode.fixedAmount:
         return payment.fixedAdvanceMinor;
     }
@@ -580,10 +603,10 @@ class ReportService {
     DateTime month, {
     String? workplaceId,
   }) {
-    final list = state.shifts.where((s) {
-      if (workplaceId != null && s.workplaceId != workplaceId) return false;
-      return s.date.year == month.year && s.date.month == month.month;
-    }).toList()
+    final list = finance
+        .visibleShifts(state, workplaceId: workplaceId)
+        .where((s) => s.date.year == month.year && s.date.month == month.month)
+        .toList()
       ..sort((a, b) => a.date.compareTo(b.date));
     return list;
   }
@@ -593,32 +616,14 @@ class ReportService {
     DateTime month, {
     String? workplaceId,
   }) {
-    final payment = finance.paymentForWorkplace(state, workplaceId);
-    final isLateMonthAdvance = payment.advanceDay > payment.salaryDay;
     final list = state.payouts.where((p) {
       if (workplaceId != null && p.workplaceId != workplaceId) return false;
-      if (p.periodMonthIso != null && p.periodMonthIso!.length >= 7) {
-        final parts = p.periodMonthIso!.split('-');
-        final py = int.tryParse(parts[0]);
-        final pm = int.tryParse(parts[1]);
-        if (py == month.year && pm == month.month) return true;
-        if (py != null && pm != null) return false;
-      }
-      if (p.kind == PayoutKind.advance) {
-        final accrual = finance.advanceAccrualMonth(
-          p.date,
-          advanceDay: payment.advanceDay,
-          salaryDay: payment.salaryDay,
-        );
-        return accrual.year == month.year && accrual.month == month.month;
-      }
-      final accrualSalaryMonth = DateTime(
-        p.date.year,
-        p.date.month - (isLateMonthAdvance ? 1 : 0),
-        1,
+      final payment = finance.paymentForWorkplace(
+        state,
+        workplaceId ?? p.workplaceId,
       );
-      return accrualSalaryMonth.year == month.year &&
-          accrualSalaryMonth.month == month.month;
+      final accrual = finance.payoutAccrualMonthFor(p, payment);
+      return accrual.year == month.year && accrual.month == month.month;
     }).toList()
       ..sort((a, b) => a.date.compareTo(b.date));
     return list;
@@ -653,7 +658,20 @@ class ReportService {
   }
 
   String _csvCell(String raw) {
-    final escaped = raw.replaceAll('"', '""');
+    var safe = raw;
+    final trimmed = safe.trimLeft();
+    if (trimmed.isNotEmpty) {
+      final first = trimmed[0];
+      if (first == '=' ||
+          first == '+' ||
+          first == '-' ||
+          first == '@' ||
+          safe.startsWith('\t') ||
+          safe.startsWith('\r')) {
+        safe = "'$safe";
+      }
+    }
+    final escaped = safe.replaceAll('"', '""');
     return '"$escaped"';
   }
 

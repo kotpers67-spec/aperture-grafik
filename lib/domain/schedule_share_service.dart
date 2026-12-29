@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:intl/intl.dart';
 
 import 'finance_service.dart';
@@ -24,18 +26,19 @@ class ScheduleShareService {
     final schedule = finance.scheduleForWorkplace(state, workplaceId);
     final scopedWorkplaceName = _workplaceName(state, workplaceId);
 
-    final buf = StringBuffer()
-      ..writeln('BEGIN:VCALENDAR')
-      ..writeln('VERSION:2.0')
-      ..writeln('PRODID:-//Aperture Grafik//Schedule Export//EN')
-      ..writeln('CALSCALE:GREGORIAN')
-      ..writeln('METHOD:PUBLISH');
+    final lines = <String>[
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Aperture Grafik//Schedule Export//EN',
+      'CALSCALE:GREGORIAN',
+      'METHOD:PUBLISH',
+    ];
 
     final stamp = _icsDateTimeUtc(DateTime.now().toUtc());
     for (
       var day = targetMonth;
       day.isBefore(nextMonth);
-      day = day.add(const Duration(days: 1))
+      day = DateTime(day.year, day.month, day.day + 1)
     ) {
       final recordedShifts = _shiftsForDay(state, day, workplaceId: workplaceId);
       final dayStamp = DateFormat('yyyyMMdd').format(day);
@@ -43,39 +46,56 @@ class ScheduleShareService {
       if (recordedShifts.isNotEmpty) {
         for (var i = 0; i < recordedShifts.length; i++) {
           final recorded = recordedShifts[i];
-          final DateTime start;
-          final DateTime end;
-          var summary = '';
-          if (!recorded.kind.isWorking) {
-            start = DateTime(day.year, day.month, day.day, 9, 0);
-            end = DateTime(day.year, day.month, day.day, 18, 0);
-            summary = _shiftKindLabel(recorded.kind, isRussian);
-          } else {
-            start = recorded.actualStart;
-            end = recorded.actualEnd.isBefore(recorded.actualStart)
-                ? recorded.actualEnd.add(const Duration(days: 1))
-                : recorded.actualEnd;
-            summary = isRussian ? 'Рабочая смена' : 'Work shift';
-          }
           final wpName =
               scopedWorkplaceName ?? _workplaceName(state, recorded.workplaceId);
+          var summary = !recorded.kind.isWorking
+              ? _shiftKindLabel(recorded.kind, isRussian)
+              : (isRussian ? 'Рабочая смена' : 'Work shift');
           if (wpName != null && wpName.isNotEmpty) {
             summary = '$summary ($wpName)';
           }
-          final description = recorded.comment;
-          final uid =
-              'ag-$dayStamp-${workplaceId ?? 'main'}-$i@aperturegrafik.app';
-          _writeIcsEvent(
-            buf: buf,
-            uid: uid,
-            stamp: stamp,
-            start: start,
-            end: end,
-            summary: summary,
-            description: description,
-          );
+          final uid = recorded.id.isNotEmpty
+              ? 'ag-shift-${recorded.id}@aperturegrafik.app'
+              : 'ag-$dayStamp-${workplaceId ?? 'main'}-$i@aperturegrafik.app';
+          if (!recorded.kind.isWorking) {
+            final startDay = DateTime(day.year, day.month, day.day);
+            final endDay = DateTime(day.year, day.month, day.day + 1);
+            _writeIcsEvent(
+              lines: lines,
+              uid: uid,
+              stamp: stamp,
+              start: startDay,
+              end: endDay,
+              allDay: true,
+              summary: summary,
+              description: recorded.comment,
+            );
+          } else {
+            final start = recorded.actualStart;
+            final end = !recorded.actualEnd.isAfter(recorded.actualStart)
+                ? DateTime(
+                    recorded.actualEnd.year,
+                    recorded.actualEnd.month,
+                    recorded.actualEnd.day + 1,
+                    recorded.actualEnd.hour,
+                    recorded.actualEnd.minute,
+                  )
+                : recorded.actualEnd;
+            _writeIcsEvent(
+              lines: lines,
+              uid: uid,
+              stamp: stamp,
+              start: start,
+              end: end,
+              allDay: false,
+              summary: summary,
+              description: recorded.comment,
+            );
+          }
         }
-      } else if (scheduleService.isWorkDay(schedule, day)) {
+      } else if (state.settings.dataVisibilityMode !=
+              DataVisibilityMode.onlineOnly &&
+          scheduleService.isWorkDay(schedule, day)) {
         final start = scheduleService.startAt(schedule, day);
         final end = scheduleService.endAt(schedule, day);
         var summary = isRussian ? 'Смена по графику' : 'Scheduled shift';
@@ -83,21 +103,22 @@ class ScheduleShareService {
           summary = '$summary ($scopedWorkplaceName)';
         }
         final uid =
-            'ag-$dayStamp-${workplaceId ?? 'main'}-0@aperturegrafik.app';
+            'ag-$dayStamp-${workplaceId ?? 'main'}-sched@aperturegrafik.app';
         _writeIcsEvent(
-          buf: buf,
+          lines: lines,
           uid: uid,
           stamp: stamp,
           start: start,
           end: end,
+          allDay: false,
           summary: summary,
           description: '',
         );
       }
     }
 
-    buf.writeln('END:VCALENDAR');
-    return buf.toString();
+    lines.add('END:VCALENDAR');
+    return '${lines.map(_foldIcsLine).join('\r\n')}\r\n';
   }
 
   String buildReadableScheduleText(
@@ -124,7 +145,7 @@ class ScheduleShareService {
     for (
       var day = targetMonth;
       day.isBefore(nextMonth);
-      day = day.add(const Duration(days: 1))
+      day = DateTime(day.year, day.month, day.day + 1)
     ) {
       final recordedShifts = _shiftsForDay(state, day, workplaceId: workplaceId);
 
@@ -140,15 +161,44 @@ class ScheduleShareService {
               '${dayFmt.format(day)} — ${_shiftKindLabel(recorded.kind, isRussian)}$wpSuffix',
             );
           } else {
+            final endResolved = !recorded.actualEnd.isAfter(recorded.actualStart)
+                ? DateTime(
+                    recorded.actualEnd.year,
+                    recorded.actualEnd.month,
+                    recorded.actualEnd.day + 1,
+                    recorded.actualEnd.hour,
+                    recorded.actualEnd.minute,
+                  )
+                : recorded.actualEnd;
+            final spansNextDay =
+                endResolved.year != recorded.actualStart.year ||
+                endResolved.month != recorded.actualStart.month ||
+                endResolved.day != recorded.actualStart.day;
+            final nextSuffix = spansNextDay
+                ? (isRussian ? ' (+1д)' : ' (+1d)')
+                : '';
             lines.add(
-              '${dayFmt.format(day)} — ${timeFmt.format(recorded.actualStart)}–${timeFmt.format(recorded.actualEnd)}$wpSuffix',
+              '${dayFmt.format(day)} — ${timeFmt.format(recorded.actualStart)}–${timeFmt.format(endResolved)}$nextSuffix$wpSuffix',
             );
           }
         }
-      } else if (scheduleService.isWorkDay(schedule, day)) {
+      } else if (state.settings.dataVisibilityMode !=
+              DataVisibilityMode.onlineOnly &&
+          scheduleService.isWorkDay(schedule, day)) {
         final s = scheduleService.startAt(schedule, day);
         final e = scheduleService.endAt(schedule, day);
-        lines.add('${dayFmt.format(day)} — ${timeFmt.format(s)}–${timeFmt.format(e)}');
+        final spansNextDay =
+            e.year != s.year || e.month != s.month || e.day != s.day;
+        final nextSuffix = spansNextDay
+            ? (isRussian ? ' (+1д)' : ' (+1d)')
+            : '';
+        final wpSuffix =
+            (scopedWorkplaceName != null && scopedWorkplaceName.isNotEmpty)
+            ? ' ($scopedWorkplaceName)'
+            : '';
+        lines.add(
+          '${dayFmt.format(day)} — ${timeFmt.format(s)}–${timeFmt.format(e)}$nextSuffix$wpSuffix',
+        );
       }
     }
 
@@ -163,12 +213,15 @@ class ScheduleShareService {
     DateTime day, {
     String? workplaceId,
   }) {
-    final list = state.shifts.where((s) {
-      if (workplaceId != null && s.workplaceId != workplaceId) return false;
-      return s.date.year == day.year &&
-          s.date.month == day.month &&
-          s.date.day == day.day;
-    }).toList()
+    final list = finance
+        .visibleShifts(state, workplaceId: workplaceId)
+        .where(
+          (s) =>
+              s.date.year == day.year &&
+              s.date.month == day.month &&
+              s.date.day == day.day,
+        )
+        .toList()
       ..sort((a, b) {
         final byStart = a.actualStart.compareTo(b.actualStart);
         if (byStart != 0) return byStart;
@@ -186,25 +239,51 @@ class ScheduleShareService {
   }
 
   void _writeIcsEvent({
-    required StringBuffer buf,
+    required List<String> lines,
     required String uid,
     required String stamp,
     required DateTime start,
     required DateTime end,
+    required bool allDay,
     required String summary,
     required String description,
   }) {
-    buf
-      ..writeln('BEGIN:VEVENT')
-      ..writeln('UID:$uid')
-      ..writeln('DTSTAMP:$stamp')
-      ..writeln('DTSTART:${_icsLocalDateTime(start)}')
-      ..writeln('DTEND:${_icsLocalDateTime(end)}')
-      ..writeln('SUMMARY:${_escapeIcs(summary)}')
-      ..writeln(
-        'DESCRIPTION:${_escapeIcs(description.isEmpty ? 'Aperture Grafik' : description)}',
-      )
-      ..writeln('END:VEVENT');
+    lines.add('BEGIN:VEVENT');
+    lines.add('UID:$uid');
+    lines.add('DTSTAMP:$stamp');
+    if (allDay) {
+      lines.add('DTSTART;VALUE=DATE:${DateFormat('yyyyMMdd').format(start)}');
+      lines.add('DTEND;VALUE=DATE:${DateFormat('yyyyMMdd').format(end)}');
+    } else {
+      lines.add('DTSTART:${_icsLocalDateTime(start)}');
+      lines.add('DTEND:${_icsLocalDateTime(end)}');
+    }
+    lines.add('SUMMARY:${_escapeIcs(summary)}');
+    lines.add(
+      'DESCRIPTION:${_escapeIcs(description.isEmpty ? 'Aperture Grafik' : description)}',
+    );
+    lines.add('END:VEVENT');
+  }
+
+  String _foldIcsLine(String line) {
+    final bytes = utf8.encode(line);
+    if (bytes.length <= 75) return line;
+    final out = StringBuffer();
+    var firstChunk = true;
+    var chunkBytes = 0;
+    for (final rune in line.runes) {
+      final char = String.fromCharCode(rune);
+      final len = utf8.encode(char).length;
+      final limit = firstChunk ? 75 : 74;
+      if (chunkBytes + len > limit && chunkBytes > 0) {
+        out.write('\r\n ');
+        firstChunk = false;
+        chunkBytes = 0;
+      }
+      out.write(char);
+      chunkBytes += len;
+    }
+    return out.toString();
   }
 
   String _icsLocalDateTime(DateTime dt) =>
@@ -215,6 +294,8 @@ class ScheduleShareService {
 
   String _escapeIcs(String raw) => raw
       .replaceAll('\\', '\\\\')
+      .replaceAll('\r\n', '\n')
+      .replaceAll('\r', '\n')
       .replaceAll('\n', '\\n')
       .replaceAll(',', '\\,')
       .replaceAll(';', '\\;');

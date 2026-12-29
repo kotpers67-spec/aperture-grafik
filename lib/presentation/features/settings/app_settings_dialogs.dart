@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -279,8 +280,8 @@ Future<void> showSupportDialog(BuildContext context, bool isRussian) async {
                       await Clipboard.setData(
                         ClipboardData(text: endpoint.value),
                       );
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
+                      if (dialogContext.mounted) {
+                        ScaffoldMessenger.of(dialogContext).showSnackBar(
                           SnackBar(
                             content: Text(
                               isRussian ? 'Адрес скопирован' : 'Address copied',
@@ -329,6 +330,7 @@ Future<void> editScheduleDialog(
   AppController controller,
 ) async {
   ScheduleType type = data.schedule.type;
+  DateTime anchorDate = data.schedule.anchorDate;
   WorkTime start = data.schedule.start;
   WorkTime end = data.schedule.end;
   final days = {...data.schedule.weekdays};
@@ -340,8 +342,8 @@ Future<void> editScheduleDialog(
   final restDaysCtrl = TextEditingController(text: '$customRestDays');
   final result = await showDialog<Schedule>(
     context: context,
-    builder: (context) => StatefulBuilder(
-      builder: (context, setState) => AlertDialog(
+    builder: (dialogCtx) => StatefulBuilder(
+      builder: (dialogCtx, setState) => AlertDialog(
         title: Text(strings.scheduleTitle),
         content: SingleChildScrollView(
           child: Column(
@@ -351,7 +353,7 @@ Future<void> editScheduleDialog(
               CraftCard(
                 onTap: () async {
                   final picked = await showCraftSelectorSheet<ScheduleType>(
-                    context: context,
+                    context: dialogCtx,
                     title: strings.scheduleTitle,
                     selectedValue: type,
                     items: [
@@ -364,15 +366,14 @@ Future<void> editScheduleDialog(
                         ),
                     ],
                   );
-                  if (picked != null) {
-                    setState(() => type = picked);
-                  }
+                  if (!dialogCtx.mounted || picked == null) return;
+                  setState(() => type = picked);
                 },
                 child: Row(
                   children: [
                     Icon(
                       Icons.calendar_view_week_outlined,
-                      color: Theme.of(context).colorScheme.primary,
+                      color: Theme.of(dialogCtx).colorScheme.primary,
                     ),
                     const SizedBox(width: 10),
                     Expanded(
@@ -381,11 +382,11 @@ Future<void> editScheduleDialog(
                         children: [
                           Text(
                             scheduleName(type, isRu),
-                            style: Theme.of(context).textTheme.titleSmall,
+                            style: Theme.of(dialogCtx).textTheme.titleSmall,
                           ),
                           Text(
                             scheduleDescription(type, isRu),
-                            style: Theme.of(context).textTheme.bodySmall,
+                            style: Theme.of(dialogCtx).textTheme.bodySmall,
                           ),
                         ],
                       ),
@@ -401,15 +402,14 @@ Future<void> editScheduleDialog(
                   value: start.format(),
                   onTap: () async {
                     final value = await showTimePicker(
-                      context: context,
+                      context: dialogCtx,
                       initialTime: TimeOfDay(
                         hour: start.hour,
                         minute: start.minute,
                       ),
                     );
-                    if (value != null) {
-                      setState(() => start = WorkTime(value.hour, value.minute));
-                    }
+                    if (!dialogCtx.mounted || value == null) return;
+                    setState(() => start = WorkTime(value.hour, value.minute));
                   },
                 ),
                 end: TimeTile(
@@ -417,18 +417,69 @@ Future<void> editScheduleDialog(
                   value: end.format(),
                   onTap: () async {
                     final value = await showTimePicker(
-                      context: context,
+                      context: dialogCtx,
                       initialTime: TimeOfDay(
                         hour: end.hour,
                         minute: end.minute,
                       ),
                     );
-                    if (value != null) {
-                      setState(() => end = WorkTime(value.hour, value.minute));
-                    }
+                    if (!dialogCtx.mounted || value == null) return;
+                    setState(() => end = WorkTime(value.hour, value.minute));
                   },
                 ),
               ),
+              if (type != ScheduleType.weekdays &&
+                  type != ScheduleType.manual) ...[
+                const SizedBox(height: 12),
+                CraftCard(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  onTap: () async {
+                    final picked = await showDatePicker(
+                      context: dialogCtx,
+                      initialDate: anchorDate,
+                      firstDate: DateTime(2020),
+                      lastDate: DateTime(2100),
+                    );
+                    if (!dialogCtx.mounted || picked == null) return;
+                    setState(
+                      () => anchorDate = DateTime(
+                        picked.year,
+                        picked.month,
+                        picked.day,
+                      ),
+                    );
+                  },
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.event_rounded,
+                        size: 20,
+                        color: Theme.of(dialogCtx).colorScheme.primary,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          strings.anchorDateLabel,
+                          style: Theme.of(dialogCtx).textTheme.bodyMedium,
+                        ),
+                      ),
+                      Text(
+                        DateFormat('dd.MM.yyyy').format(anchorDate),
+                        style: Theme.of(dialogCtx).textTheme.titleSmall
+                            ?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               if (type == ScheduleType.weekdays)
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
@@ -473,17 +524,50 @@ Future<void> editScheduleDialog(
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(dialogCtx),
             child: Text(strings.cancel),
           ),
           FilledButton(
             onPressed: () {
-              final w = (int.tryParse(workDaysCtrl.text.trim()) ?? customWorkDays).clamp(1, 365);
-              final r = (int.tryParse(restDaysCtrl.text.trim()) ?? customRestDays).clamp(1, 365);
+              if (type == ScheduleType.weekdays && days.isEmpty) {
+                ScaffoldMessenger.of(dialogCtx).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      isRu
+                          ? 'Выберите хотя бы один день недели'
+                          : 'Select at least one weekday',
+                    ),
+                  ),
+                );
+                return;
+              }
+              final parsedW = int.tryParse(workDaysCtrl.text.trim());
+              final parsedR = int.tryParse(restDaysCtrl.text.trim());
+              if (type == ScheduleType.customCycle &&
+                  (parsedW == null ||
+                      parsedW < 1 ||
+                      parsedW > 365 ||
+                      parsedR == null ||
+                      parsedR < 1 ||
+                      parsedR > 365)) {
+                ScaffoldMessenger.of(dialogCtx).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      isRu
+                          ? 'Укажите количество дней цикла от 1 до 365'
+                          : 'Enter cycle days between 1 and 365',
+                    ),
+                  ),
+                );
+                return;
+              }
+              final w = (parsedW ?? customWorkDays).clamp(1, 365);
+              final r = (parsedR ?? customRestDays).clamp(1, 365);
               Navigator.pop(
-                context,
+                dialogCtx,
                 data.schedule.copyWith(
                   type: type,
+                  anchorDate: anchorDate,
                   start: start,
                   end: end,
                   weekdays: days,
@@ -501,8 +585,27 @@ Future<void> editScheduleDialog(
   workDaysCtrl.dispose();
   restDaysCtrl.dispose();
   if (result != null) {
-    await controller.updateSchedule(result);
+    final saved = await controller.updateSchedule(result);
+    if (!saved && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(strings.saveFailedError)),
+      );
+    }
   }
+}
+
+double? _parseDialogNonNegativeDouble(String raw, {double emptyDefault = 0.0}) {
+  final clean = raw.replaceAll(RegExp(r'\s+'), '').replaceAll(',', '.');
+  if (clean.isEmpty) return emptyDefault;
+  final value = double.tryParse(clean);
+  if (value == null || !value.isFinite || value < 0) return null;
+  return value;
+}
+
+String _formatDialogDouble(double value) {
+  if (!value.isFinite) return '0';
+  if (value == value.roundToDouble()) return '${value.round()}';
+  return value.toStringAsFixed(value * 10 == (value * 10).roundToDouble() ? 1 : 2);
 }
 
 Future<void> editPaymentDialog(
@@ -519,7 +622,7 @@ Future<void> editPaymentDialog(
     text: (data.payment.hourlyRateMinor / 100).toStringAsFixed(2),
   );
   final percent = TextEditingController(
-    text: data.payment.revenuePercent.toString(),
+    text: _formatDialogDouble(data.payment.revenuePercent),
   );
   final advanceDay = TextEditingController(
     text: data.payment.advanceDay.toString(),
@@ -533,16 +636,101 @@ Future<void> editPaymentDialog(
   final fixedAdvance = TextEditingController(
     text: (data.payment.fixedAdvanceMinor / 100).toStringAsFixed(2),
   );
+  final nightBonusCtrl = TextEditingController(
+    text: _formatDialogDouble(data.payment.nightBonusPercent),
+  );
+  final overtimeThresholdCtrl = TextEditingController(
+    text: data.payment.overtimeThresholdHours != null
+        ? _formatDialogDouble(data.payment.overtimeThresholdHours!)
+        : '',
+  );
+  final overtimeMultiplierCtrl = TextEditingController(
+    text: _formatDialogDouble(data.payment.overtimeMultiplier),
+  );
+  final holidayMultiplierCtrl = TextEditingController(
+    text: _formatDialogDouble(data.payment.holidayMultiplier),
+  );
+
   bool trackRevenue = data.payment.trackRevenue;
+  bool pricesAreNet = data.payment.pricesAreNet;
   SalaryCalculationMode salaryMode = data.payment.salaryMode;
   AdvanceCalculationMode advanceMode = data.payment.advanceMode;
   PayoutCycle payoutCycle = data.payment.payoutCycle;
   bool shiftWeekendPayout = data.payment.shiftWeekendPayout;
+  int weeklyWeekday =
+      (data.payment.salaryDay >= 1 && data.payment.salaryDay <= 7)
+      ? data.payment.salaryDay
+      : DateTime.friday;
+  String? customFormula = data.payment.customFormula;
+  List<RevenueTier> revenueTiers = data.payment.revenueTiers;
+
+  final weekdayLabels = strings.isRu
+      ? const ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']
+      : const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+  PaymentSettings buildDraftForFormula() {
+    final parsedDaily = _parseDialogNonNegativeDouble(rate.text);
+    final parsedHourly = _parseDialogNonNegativeDouble(hourlyRate.text);
+    final parsedPct = _parseDialogNonNegativeDouble(percent.text);
+    final parsedFixedAdv = _parseDialogNonNegativeDouble(fixedAdvance.text);
+    final parsedNight = _parseDialogNonNegativeDouble(nightBonusCtrl.text);
+    final parsedOtThresh = overtimeThresholdCtrl.text.trim().isEmpty
+        ? null
+        : _parseDialogNonNegativeDouble(overtimeThresholdCtrl.text);
+    final parsedOtMult = _parseDialogNonNegativeDouble(
+      overtimeMultiplierCtrl.text,
+      emptyDefault: data.payment.overtimeMultiplier,
+    );
+    final parsedHolMult = _parseDialogNonNegativeDouble(
+      holidayMultiplierCtrl.text,
+      emptyDefault: data.payment.holidayMultiplier,
+    );
+    final parsedAdvDay = int.tryParse(advanceDay.text.trim());
+    final parsedSalDay = payoutCycle == PayoutCycle.weekly
+        ? weeklyWeekday
+        : int.tryParse(salaryDay.text.trim());
+    final parsedAdvPct = int.tryParse(advancePercent.text.trim());
+
+    return data.payment.copyWith(
+      dailyRateMinor: parsedDaily != null
+          ? (parsedDaily * 100).round()
+          : data.payment.dailyRateMinor,
+      hourlyRateMinor: parsedHourly != null
+          ? (parsedHourly * 100).round()
+          : data.payment.hourlyRateMinor,
+      revenuePercent: parsedPct ?? data.payment.revenuePercent,
+      salaryMode: salaryMode,
+      trackRevenue: trackRevenue,
+      pricesAreNet: pricesAreNet,
+      advanceDay: (parsedAdvDay ?? data.payment.advanceDay).clamp(1, 31),
+      salaryDay: (parsedSalDay ?? data.payment.salaryDay).clamp(1, 31),
+      advancePercent: (parsedAdvPct ?? data.payment.advancePercent).clamp(0, 100),
+      advanceMode: advanceMode,
+      fixedAdvanceMinor: parsedFixedAdv != null
+          ? (parsedFixedAdv * 100).round()
+          : data.payment.fixedAdvanceMinor,
+      payoutCycle: payoutCycle,
+      shiftWeekendPayout: shiftWeekendPayout,
+      nightBonusPercent: (parsedNight ?? data.payment.nightBonusPercent).clamp(
+        0.0,
+        200.0,
+      ),
+      overtimeThresholdHours: parsedOtThresh,
+      clearOvertimeThresholdHours: overtimeThresholdCtrl.text.trim().isEmpty,
+      overtimeMultiplier: (parsedOtMult ?? data.payment.overtimeMultiplier)
+          .clamp(1.0, 5.0),
+      holidayMultiplier: (parsedHolMult ?? data.payment.holidayMultiplier)
+          .clamp(1.0, 5.0),
+      customFormula: customFormula,
+      clearCustomFormula: customFormula == null || customFormula!.trim().isEmpty,
+      revenueTiers: revenueTiers,
+    );
+  }
 
   final result = await showDialog<PaymentSettings>(
     context: context,
-    builder: (context) => StatefulBuilder(
-      builder: (context, setDialogState) => AlertDialog(
+    builder: (dialogCtx) => StatefulBuilder(
+      builder: (dialogCtx, setDialogState) => AlertDialog(
         title: Text(strings.isRu ? 'Ставка и выплаты' : 'Rate and payouts'),
         content: SingleChildScrollView(
           child: Column(
@@ -556,18 +744,26 @@ Future<void> editPaymentDialog(
                 label: strings.formulaBuilderTitle,
                 onPressed: () async {
                   final customResult = await showFormulaBuilderSheet(
-                    context,
-                    initialPayment: data.payment.copyWith(
-                      salaryMode: salaryMode,
-                      trackRevenue: trackRevenue,
-                    ),
+                    dialogCtx,
+                    initialPayment: buildDraftForFormula(),
                     currency: currency,
                     isRussian: strings.isRu,
                     privacyHidden: data.settings.privacyHidden,
                   );
-                  if (customResult != null && context.mounted) {
-                    Navigator.pop(context, customResult);
-                  }
+                  if (!dialogCtx.mounted || customResult == null) return;
+                  setDialogState(() {
+                    salaryMode = customResult.salaryMode;
+                    trackRevenue = customResult.trackRevenue;
+                    customFormula = customResult.customFormula;
+                    revenueTiers = customResult.revenueTiers;
+                    rate.text = (customResult.dailyRateMinor / 100)
+                        .toStringAsFixed(2);
+                    hourlyRate.text = (customResult.hourlyRateMinor / 100)
+                        .toStringAsFixed(2);
+                    percent.text = _formatDialogDouble(
+                      customResult.revenuePercent,
+                    );
+                  });
                 },
               ),
               const SizedBox(height: 12),
@@ -592,7 +788,7 @@ Future<void> editPaymentDialog(
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: Theme.of(context).colorScheme.primary,
+                  color: Theme.of(dialogCtx).colorScheme.primary,
                 ),
               ),
               const SizedBox(height: 8),
@@ -646,20 +842,107 @@ Future<void> editPaymentDialog(
                 ),
                 const SizedBox(height: 12),
               ],
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  strings.pricesAreNetLabel,
+                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                ),
+                subtitle: Text(
+                  pricesAreNet
+                      ? (strings.isRu
+                            ? 'Включено: налог считается сверху (ставки на руки)'
+                            : 'On: rates are net take-home pay')
+                      : strings.pricesAreGrossLabel,
+                  style: const TextStyle(fontSize: 12),
+                ),
+                value: pricesAreNet,
+                onChanged: (val) => setDialogState(() => pricesAreNet = val),
+              ),
+              Theme(
+                data: Theme.of(
+                  dialogCtx,
+                ).copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: const EdgeInsets.only(top: 6, bottom: 8),
+                  leading: const Icon(Icons.tune_rounded),
+                  title: Text(
+                    strings.isRu
+                        ? 'Переработка, ночь и праздники'
+                        : 'Overtime, night & holiday rates',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                    ),
+                  ),
+                  children: [
+                    TextField(
+                      controller: nightBonusCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: InputDecoration(
+                        labelText: strings.nightBonusPercentLabel,
+                        suffixText: '%',
+                        helperText: '0–200%',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: overtimeThresholdCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: InputDecoration(
+                        labelText: strings.overtimeThresholdLabel,
+                        suffixText: strings.isRu ? 'ч' : 'h',
+                        helperText: strings.isRu
+                            ? 'Пусто — без порога (0.25–24 ч)'
+                            : 'Leave blank to disable (0.25–24 h)',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: overtimeMultiplierCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: InputDecoration(
+                        labelText: strings.overtimeMultiplierLabel,
+                        prefixText: '×',
+                        helperText: '1.0–5.0',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: holidayMultiplierCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: InputDecoration(
+                        labelText: strings.holidayMultiplierLabel,
+                        prefixText: '×',
+                        helperText: '1.0–5.0',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               const Divider(height: 20),
               Text(
                 strings.payoutCycleLabel,
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: Theme.of(context).colorScheme.primary,
+                  color: Theme.of(dialogCtx).colorScheme.primary,
                 ),
               ),
               const SizedBox(height: 8),
               CraftCard(
                 onTap: () async {
                   final picked = await showCraftSelectorSheet<PayoutCycle>(
-                    context: context,
+                    context: dialogCtx,
                     title: strings.payoutCycleLabel,
                     selectedValue: payoutCycle,
                     items: [
@@ -672,15 +955,14 @@ Future<void> editPaymentDialog(
                         ),
                     ],
                   );
-                  if (picked != null) {
-                    setDialogState(() => payoutCycle = picked);
-                  }
+                  if (!dialogCtx.mounted || picked == null) return;
+                  setDialogState(() => payoutCycle = picked);
                 },
                 child: Row(
                   children: [
                     Icon(
                       Icons.event_repeat_rounded,
-                      color: Theme.of(context).colorScheme.primary,
+                      color: Theme.of(dialogCtx).colorScheme.primary,
                     ),
                     const SizedBox(width: 10),
                     Expanded(child: Text(strings.payoutCycleName(payoutCycle))),
@@ -688,108 +970,285 @@ Future<void> editPaymentDialog(
                   ],
                 ),
               ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(strings.shiftWeekendPayoutLabel),
-                subtitle: Text(strings.shiftWeekendPayoutSubtitle),
-                value: shiftWeekendPayout,
-                onChanged: (v) => setDialogState(() => shiftWeekendPayout = v),
-              ),
-              const Divider(height: 20),
-              Text(
-                strings.advanceModeLabel,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Theme.of(context).colorScheme.primary,
+              if (payoutCycle != PayoutCycle.daily)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(strings.shiftWeekendPayoutLabel),
+                  subtitle: Text(strings.shiftWeekendPayoutSubtitle),
+                  value: shiftWeekendPayout,
+                  onChanged: (v) =>
+                      setDialogState(() => shiftWeekendPayout = v),
                 ),
-              ),
-              const SizedBox(height: 8),
-              CraftInlineSelectorGrid<AdvanceCalculationMode>(
-                items: [
-                  CraftOptionItem(value: AdvanceCalculationMode.percent, title: strings.modePercent),
-                  CraftOptionItem(value: AdvanceCalculationMode.shiftsWorked, title: strings.modeShiftsWorked),
-                  CraftOptionItem(value: AdvanceCalculationMode.fixedAmount, title: strings.modeFixedAmount),
-                  CraftOptionItem(value: AdvanceCalculationMode.hourly, title: strings.modeHourly),
+              if (payoutCycle == PayoutCycle.twiceMonthly) ...[
+                const Divider(height: 20),
+                Text(
+                  strings.advanceModeLabel,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(dialogCtx).colorScheme.primary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                CraftInlineSelectorGrid<AdvanceCalculationMode>(
+                  items: [
+                    CraftOptionItem(
+                      value: AdvanceCalculationMode.percent,
+                      title: strings.modePercent,
+                    ),
+                    CraftOptionItem(
+                      value: AdvanceCalculationMode.shiftsWorked,
+                      title: strings.modeShiftsWorked,
+                    ),
+                    CraftOptionItem(
+                      value: AdvanceCalculationMode.fixedAmount,
+                      title: strings.modeFixedAmount,
+                    ),
+                    CraftOptionItem(
+                      value: AdvanceCalculationMode.hourly,
+                      title: strings.modeHourly,
+                    ),
+                  ],
+                  selectedValue: advanceMode,
+                  onChanged: (m) => setDialogState(() => advanceMode = m),
+                ),
+                const SizedBox(height: 14),
+                if (advanceMode == AdvanceCalculationMode.percent) ...[
+                  TextField(
+                    controller: advancePercent,
+                    keyboardType: TextInputType.number,
+                    onChanged: (_) => setDialogState(() {}),
+                    decoration: InputDecoration(
+                      labelText:
+                          strings.isRu ? 'Аванс от заработка' : 'Advance share',
+                      suffixText: '%',
+                      helperText: strings.isRu
+                          ? 'Зарплата автоматически: ${(100 - (int.tryParse(advancePercent.text.trim()) ?? data.payment.advancePercent).clamp(0, 100))}%'
+                          : 'Salary remainder: ${(100 - (int.tryParse(advancePercent.text.trim()) ?? data.payment.advancePercent).clamp(0, 100))}%',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ] else if (advanceMode ==
+                    AdvanceCalculationMode.fixedAmount) ...[
+                  TextField(
+                    controller: fixedAdvance,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: InputDecoration(
+                      labelText: strings.fixedAdvanceLabel,
+                      suffixText: currency.symbol,
+                      helperText: strings.isRu
+                          ? 'Точная сумма выплачиваемого аванса'
+                          : 'Exact advance payout amount',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                 ],
-                selectedValue: advanceMode,
-                onChanged: (m) => setDialogState(() => advanceMode = m),
-              ),
-              const SizedBox(height: 14),
-              if (advanceMode == AdvanceCalculationMode.percent) ...[
                 TextField(
-                  controller: advancePercent,
+                  controller: advanceDay,
                   keyboardType: TextInputType.number,
-                  onChanged: (_) => setDialogState(() {}),
                   decoration: InputDecoration(
-                    labelText: strings.isRu ? 'Аванс от заработка' : 'Advance share',
-                    suffixText: '%',
-                    helperText: strings.isRu
-                        ? 'Зарплата автоматически: ${(100 - (int.tryParse(advancePercent.text.trim()) ?? data.payment.advancePercent).clamp(0, 100))}%'
-                        : 'Salary remainder: ${(100 - (int.tryParse(advancePercent.text.trim()) ?? data.payment.advancePercent).clamp(0, 100))}%',
+                    labelText: strings.advanceDayLabel,
+                    helperText:
+                        strings.isRu ? 'Число месяца (1–31)' : 'Day of month (1–31)',
                   ),
                 ),
                 const SizedBox(height: 12),
-              ] else if (advanceMode == AdvanceCalculationMode.fixedAmount) ...[
                 TextField(
-                  controller: fixedAdvance,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  controller: salaryDay,
+                  keyboardType: TextInputType.number,
                   decoration: InputDecoration(
-                    labelText: strings.fixedAdvanceLabel,
-                    suffixText: currency.symbol,
-                    helperText: strings.isRu
-                        ? 'Точная сумма выплачиваемого аванса'
-                        : 'Exact advance payout amount',
+                    labelText: strings.salaryDayLabel,
+                    helperText:
+                        strings.isRu ? 'Число месяца (1–31)' : 'Day of month (1–31)',
                   ),
                 ),
+              ] else if (payoutCycle == PayoutCycle.monthly) ...[
                 const SizedBox(height: 12),
+                TextField(
+                  controller: salaryDay,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: strings.salaryDayLabel,
+                    helperText:
+                        strings.isRu ? 'Число месяца (1–31)' : 'Day of month (1–31)',
+                  ),
+                ),
+              ] else if (payoutCycle == PayoutCycle.weekly) ...[
+                const SizedBox(height: 12),
+                Text(
+                  strings.payoutWeekdayLabel,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(dialogCtx).colorScheme.primary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (var wd = DateTime.monday; wd <= DateTime.sunday; wd++)
+                      ChoiceChip(
+                        label: Text(weekdayLabels[wd - 1]),
+                        selected: weeklyWeekday == wd,
+                        onSelected: (_) =>
+                            setDialogState(() => weeklyWeekday = wd),
+                      ),
+                  ],
+                ),
+              ] else if (payoutCycle == PayoutCycle.biweekly) ...[
+                const SizedBox(height: 8),
+                Text(
+                  strings.biweeklyAnchorHint,
+                  style: Theme.of(dialogCtx).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(dialogCtx).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ] else ...[
+                const SizedBox(height: 8),
+                Text(
+                  strings.payoutCycleDescription(PayoutCycle.daily),
+                  style: Theme.of(dialogCtx).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(dialogCtx).colorScheme.onSurfaceVariant,
+                  ),
+                ),
               ],
-              TextField(
-                controller: advanceDay,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: strings.advanceDayLabel,
-                  helperText: strings.isRu ? 'Число месяца (1–31)' : 'Day of month (1–31)',
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: salaryDay,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: strings.salaryDayLabel,
-                  helperText: strings.isRu ? 'Число месяца (1–31)' : 'Day of month (1–31)',
-                ),
-              ),
             ],
           ),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(dialogCtx),
             child: Text(strings.cancel),
           ),
           FilledButton(
             onPressed: () {
-              final parsedAdv = int.tryParse(advanceDay.text.trim()) ?? data.payment.advanceDay;
-              final parsedSal = int.tryParse(salaryDay.text.trim()) ?? data.payment.salaryDay;
+              void showErr(String msg) {
+                ScaffoldMessenger.of(dialogCtx).showSnackBar(
+                  SnackBar(content: Text(msg)),
+                );
+              }
+
+              final parsedDaily = _parseDialogNonNegativeDouble(rate.text);
+              final parsedHourly = _parseDialogNonNegativeDouble(
+                hourlyRate.text,
+              );
+              final parsedPercent = _parseDialogNonNegativeDouble(percent.text);
+              final parsedFixedAdv = _parseDialogNonNegativeDouble(
+                fixedAdvance.text,
+              );
+              final parsedNightBonus = _parseDialogNonNegativeDouble(
+                nightBonusCtrl.text,
+              );
+              final otRaw = overtimeThresholdCtrl.text.trim();
+              final parsedOtThreshold = otRaw.isEmpty
+                  ? null
+                  : _parseDialogNonNegativeDouble(otRaw);
+              final parsedOtMult = _parseDialogNonNegativeDouble(
+                overtimeMultiplierCtrl.text,
+                emptyDefault: data.payment.overtimeMultiplier,
+              );
+              final parsedHolMult = _parseDialogNonNegativeDouble(
+                holidayMultiplierCtrl.text,
+                emptyDefault: data.payment.holidayMultiplier,
+              );
+
+              if (parsedDaily == null ||
+                  parsedHourly == null ||
+                  parsedPercent == null ||
+                  parsedPercent > 100 ||
+                  parsedFixedAdv == null ||
+                  parsedNightBonus == null ||
+                  parsedNightBonus > 200 ||
+                  (otRaw.isNotEmpty &&
+                      (parsedOtThreshold == null ||
+                          parsedOtThreshold < 0.25 ||
+                          parsedOtThreshold > 24.0)) ||
+                  parsedOtMult == null ||
+                  parsedOtMult < 1.0 ||
+                  parsedOtMult > 5.0 ||
+                  parsedHolMult == null ||
+                  parsedHolMult < 1.0 ||
+                  parsedHolMult > 5.0) {
+                showErr(
+                  strings.isRu
+                      ? 'Проверьте ставки, проценты и коэффициенты (значения вне допустимого диапазона)'
+                      : 'Check rates, percents, and multipliers (values out of valid range)',
+                );
+                return;
+              }
+
+              int resolvedAdvDay = data.payment.advanceDay;
+              int resolvedSalDay = data.payment.salaryDay;
+              int resolvedAdvPct = data.payment.advancePercent;
+
+              if (payoutCycle == PayoutCycle.twiceMonthly) {
+                final pAdv = int.tryParse(advanceDay.text.trim());
+                final pSal = int.tryParse(salaryDay.text.trim());
+                final pAdvPct = int.tryParse(advancePercent.text.trim());
+                if (pAdv == null ||
+                    pAdv < 1 ||
+                    pAdv > 31 ||
+                    pSal == null ||
+                    pSal < 1 ||
+                    pSal > 31 ||
+                    (advanceMode == AdvanceCalculationMode.percent &&
+                        (pAdvPct == null || pAdvPct < 0 || pAdvPct > 100))) {
+                  showErr(
+                    strings.isRu
+                        ? 'Дни выплат должны быть от 1 до 31, а процент аванса — от 0 до 100'
+                        : 'Payout days must be 1–31 and advance share 0–100%',
+                  );
+                  return;
+                }
+                resolvedAdvDay = pAdv;
+                resolvedSalDay = pSal;
+                resolvedAdvPct = pAdvPct ?? data.payment.advancePercent;
+              } else if (payoutCycle == PayoutCycle.monthly) {
+                final pSal = int.tryParse(salaryDay.text.trim());
+                if (pSal == null || pSal < 1 || pSal > 31) {
+                  showErr(
+                    strings.isRu
+                        ? 'День зарплаты должен быть от 1 до 31'
+                        : 'Salary day must be between 1 and 31',
+                  );
+                  return;
+                }
+                resolvedSalDay = pSal;
+              } else if (payoutCycle == PayoutCycle.weekly) {
+                resolvedSalDay = weeklyWeekday.clamp(1, 7);
+              }
+
               Navigator.pop(
-                context,
+                dialogCtx,
                 data.payment.copyWith(
-                  dailyRateMinor: ((num.tryParse(rate.text.replaceAll(',', '.')) ?? 0) * 100).round(),
-                  hourlyRateMinor: ((num.tryParse(hourlyRate.text.replaceAll(',', '.')) ?? 0) * 100).round(),
+                  dailyRateMinor: (parsedDaily * 100).round(),
+                  hourlyRateMinor: (parsedHourly * 100).round(),
                   salaryMode: salaryMode,
-                  revenuePercent: trackRevenue
-                      ? (num.tryParse(percent.text.replaceAll(',', '.'))?.toDouble() ?? 0)
-                      : 0,
-                  advanceDay: parsedAdv.clamp(1, 31),
-                  salaryDay: parsedSal.clamp(1, 31),
-                  advancePercent: (int.tryParse(advancePercent.text.trim()) ?? data.payment.advancePercent).clamp(0, 100),
+                  revenuePercent: trackRevenue ? parsedPercent : 0,
+                  advanceDay: resolvedAdvDay,
+                  salaryDay: resolvedSalDay,
+                  advancePercent: resolvedAdvPct,
                   trackRevenue: trackRevenue,
+                  pricesAreNet: pricesAreNet,
                   advanceMode: advanceMode,
-                  fixedAdvanceMinor: ((num.tryParse(fixedAdvance.text.replaceAll(',', '.')) ?? 0) * 100).round(),
+                  fixedAdvanceMinor: (parsedFixedAdv * 100).round(),
                   payoutCycle: payoutCycle,
-                  shiftWeekendPayout: shiftWeekendPayout,
+                  shiftWeekendPayout: payoutCycle == PayoutCycle.daily
+                      ? false
+                      : shiftWeekendPayout,
+                  nightBonusPercent: parsedNightBonus,
+                  overtimeThresholdHours: parsedOtThreshold,
+                  clearOvertimeThresholdHours: parsedOtThreshold == null,
+                  overtimeMultiplier: parsedOtMult,
+                  holidayMultiplier: parsedHolMult,
+                  customFormula: customFormula,
+                  clearCustomFormula:
+                      customFormula == null || customFormula!.trim().isEmpty,
+                  revenueTiers: revenueTiers,
                 ),
               );
             },
@@ -806,8 +1265,17 @@ Future<void> editPaymentDialog(
   salaryDay.dispose();
   advancePercent.dispose();
   fixedAdvance.dispose();
+  nightBonusCtrl.dispose();
+  overtimeThresholdCtrl.dispose();
+  overtimeMultiplierCtrl.dispose();
+  holidayMultiplierCtrl.dispose();
   if (result != null) {
-    await controller.updatePayment(result);
+    final saved = await controller.updatePayment(result);
+    if (!saved && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(strings.saveFailedError)),
+      );
+    }
   }
 }
 
@@ -820,66 +1288,126 @@ Future<void> manageColleaguesDialog(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (context) => Padding(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        20,
-        20,
-        20 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      child: Consumer(
-        builder: (context, ref, _) {
-          final latest = ref.watch(appControllerProvider).requireValue;
-          final strings = Strings(latest.settings.language);
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                strings.colleaguesTitle,
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 12),
-              Flexible(
-                child: ListView(
-                  shrinkWrap: true,
-                  children: latest.colleagues
-                      .map(
-                        (person) => ListTile(
-                          leading: WorkAvatar(person: person),
-                          title: Text(person.name),
-                          trailing: IconButton(
-                            onPressed: () =>
-                                controller.deleteColleague(person.id),
-                            icon: const Icon(Icons.delete_outline),
-                          ),
-                        ),
-                      )
-                      .toList(),
-                ),
-              ),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: text,
-                      decoration: InputDecoration(
-                        hintText: strings.colleagueNameHint,
+    builder: (sheetCtx) => SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          20,
+          20,
+          20 + MediaQuery.viewInsetsOf(sheetCtx).bottom,
+        ),
+        child: Consumer(
+          builder: (ctx, ref, _) {
+            final latest = ref.watch(appControllerProvider).requireValue;
+            final strings = Strings(latest.settings.language);
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        strings.colleaguesTitle,
+                        style: Theme.of(ctx).textTheme.titleLarge,
                       ),
                     ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                if (latest.colleagues.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 20),
+                    child: Text(
+                      strings.isRu
+                          ? 'Коллег пока нет. Добавьте имя ниже.'
+                          : 'No colleagues yet. Add a name below.',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(ctx).textTheme.bodyMedium?.copyWith(
+                        color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  )
+                else
+                  Flexible(
+                    child: ListView(
+                      shrinkWrap: true,
+                      children: latest.colleagues
+                          .map(
+                            (person) => ListTile(
+                              leading: WorkAvatar(person: person),
+                              title: Text(person.name),
+                              trailing: IconButton(
+                                onPressed: () async {
+                                  final deleted = await controller
+                                      .deleteColleague(person.id);
+                                  if (!deleted && ctx.mounted) {
+                                    ScaffoldMessenger.of(ctx).showSnackBar(
+                                      SnackBar(
+                                        content: Text(strings.saveFailedError),
+                                      ),
+                                    );
+                                  }
+                                },
+                                icon: const Icon(Icons.delete_outline),
+                              ),
+                            ),
+                          )
+                          .toList(),
+                    ),
                   ),
-                  const SizedBox(width: 8),
-                  IconButton.filled(
-                    onPressed: () async {
-                      await controller.addColleague(text.text);
-                      text.clear();
-                    },
-                    icon: const Icon(Icons.add),
-                  ),
-                ],
-              ),
-            ],
-          );
-        },
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: text,
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (_) async {
+                          if (text.text.trim().isEmpty) return;
+                          final added = await controller.addColleague(
+                            text.text,
+                          );
+                          if (!ctx.mounted) return;
+                          if (!added) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              SnackBar(content: Text(strings.saveFailedError)),
+                            );
+                            return;
+                          }
+                          text.clear();
+                        },
+                        decoration: InputDecoration(
+                          hintText: strings.colleagueNameHint,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.filled(
+                      onPressed: () async {
+                        if (text.text.trim().isEmpty) return;
+                        final added = await controller.addColleague(text.text);
+                        if (!ctx.mounted) return;
+                        if (!added) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(content: Text(strings.saveFailedError)),
+                          );
+                          return;
+                        }
+                        text.clear();
+                      },
+                      icon: const Icon(Icons.add),
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
       ),
     ),
   );
@@ -974,15 +1502,25 @@ Future<void> importBackup(
     withData: true,
   );
   if (!context.mounted) return;
-  if (picked == null ||
-      picked.files.isEmpty ||
-      picked.files.first.bytes == null) {
+  if (picked == null || picked.files.isEmpty) {
     return;
   }
-  final bytes = picked.files.first.bytes!;
+  final bytes = picked.files.first.bytes;
+  if (bytes == null || bytes.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ru
+              ? 'Не удалось прочитать выбранный файл (пустые данные).'
+              : 'Could not read the selected file (empty bytes).',
+        ),
+      ),
+    );
+    return;
+  }
   final confirmed = await showDialog<bool>(
     context: context,
-    builder: (context) => AlertDialog(
+    builder: (dialogCtx) => AlertDialog(
       title: Text(ru ? 'Заменить данные?' : 'Replace data?'),
       content: Text(
         ru
@@ -991,19 +1529,23 @@ Future<void> importBackup(
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(context, false),
+          onPressed: () => Navigator.pop(dialogCtx, false),
           child: Text(ru ? 'Отмена' : 'Cancel'),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(context, true),
+          onPressed: () => Navigator.pop(dialogCtx, true),
           child: Text(ru ? 'Импортировать' : 'Import'),
         ),
       ],
     ),
   );
-  if (confirmed != true) return;
+  if (confirmed != true || !context.mounted) return;
   try {
-    await controller.importBackup(utf8.decode(bytes));
+    var decodedText = utf8.decode(bytes);
+    if (decodedText.startsWith('\uFEFF')) {
+      decodedText = decodedText.substring(1);
+    }
+    await controller.importBackup(decodedText);
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

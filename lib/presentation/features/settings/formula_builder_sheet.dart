@@ -155,7 +155,9 @@ class _FormulaBuilderSheetState extends State<_FormulaBuilderSheet> {
       text: _formatDoubleInput(p.revenuePercent),
     );
     _formulaCtrl = TextEditingController(text: p.customFormula ?? '');
-    _sampleRevCtrl = TextEditingController(text: '25000');
+    _sampleRevCtrl = TextEditingController(
+      text: p.trackRevenue ? '25000' : '0',
+    );
     _sampleHoursCtrl = TextEditingController(text: '10');
 
     for (final tier in RevenueTier.sortTiers(p.revenueTiers)) {
@@ -250,8 +252,11 @@ class _FormulaBuilderSheetState extends State<_FormulaBuilderSheet> {
   }
 
   void _removeTierRow(int index) {
+    late final _TierDraft removed;
     setState(() {
-      final removed = _tierDrafts.removeAt(index);
+      removed = _tierDrafts.removeAt(index);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
       removed.dispose();
     });
   }
@@ -285,6 +290,11 @@ class _FormulaBuilderSheetState extends State<_FormulaBuilderSheet> {
     final nextText = text.replaceRange(start, end, inserted);
 
     if (nextText.length > FormulaEngine.maxLength) {
+      setState(() {
+        _saveWarning = widget.isRussian
+            ? 'Достигнут лимит длины формулы (${FormulaEngine.maxLength} символов)'
+            : 'Formula length limit reached (${FormulaEngine.maxLength} characters)';
+      });
       return;
     }
 
@@ -336,17 +346,23 @@ class _FormulaBuilderSheetState extends State<_FormulaBuilderSheet> {
 
     final draftPayment = _buildDraftPayment();
     final validation = _engine.validate(_formulaCtrl.text);
+    final hasVisibleBorder = spec.borderWidth > 0 && spec.borderColor.a > 0;
+    final safeBorderColor = hasVisibleBorder
+        ? spec.borderColor
+        : scheme.outlineVariant.withValues(alpha: 0.45);
 
     Widget sheet = Container(
       constraints: BoxConstraints(maxHeight: screenHeight * 0.92),
       decoration: BoxDecoration(
         color: spec.surfaceOverlay,
         borderRadius: sheetRadius,
-        border: Border(
-          top: BorderSide(color: spec.borderColor, width: borderW),
-          left: BorderSide(color: spec.borderColor, width: borderW),
-          right: BorderSide(color: spec.borderColor, width: borderW),
-        ),
+        border: hasVisibleBorder
+            ? Border(
+                top: BorderSide(color: spec.borderColor, width: borderW),
+                left: BorderSide(color: spec.borderColor, width: borderW),
+                right: BorderSide(color: spec.borderColor, width: borderW),
+              )
+            : null,
         boxShadow: spec.floatingShadows,
       ),
       child: SafeArea(
@@ -498,7 +514,7 @@ class _FormulaBuilderSheetState extends State<_FormulaBuilderSheet> {
               decoration: BoxDecoration(
                 border: Border(
                   top: BorderSide(
-                    color: spec.borderColor.withValues(alpha: 0.7),
+                    color: safeBorderColor.withValues(alpha: 0.7),
                     width: borderW,
                   ),
                 ),
@@ -820,7 +836,7 @@ class _FormulaBuilderSheetState extends State<_FormulaBuilderSheet> {
     FormulaValidationResult validation,
   ) {
     final currency = widget.currency;
-    final sampleRevMinor = _parseMinor(_sampleRevCtrl.text);
+    final sampleRevMinor = _trackRevenue ? _parseMinor(_sampleRevCtrl.text) : 0;
     final sampleHours = _parseDouble(_sampleHoursCtrl.text);
     final sandboxPayment = draftPayment.copyWith(
       salaryMode: SalaryCalculationMode.customFormula,
@@ -831,10 +847,21 @@ class _FormulaBuilderSheetState extends State<_FormulaBuilderSheet> {
       payment: sandboxPayment,
       workedHours: sampleHours,
     );
-    final effectivePct = _finance.effectiveRevenuePercent(
-      sampleRevMinor,
-      sandboxPayment,
+    final effectivePct = _trackRevenue
+        ? _finance.effectiveRevenuePercent(sampleRevMinor, sandboxPayment)
+        : 0.0;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final okFg = isDark ? Colors.green.shade300 : Colors.green.shade800;
+    final okBg = (isDark ? Colors.green.shade400 : Colors.green).withValues(
+      alpha: isDark ? 0.18 : 0.12,
     );
+    final okBorder = (isDark ? Colors.green.shade400 : Colors.green).withValues(
+      alpha: 0.55,
+    );
+    final hasVisibleBorder = spec.borderWidth > 0 && spec.borderColor.a > 0;
+    final safeBorderColor = hasVisibleBorder
+        ? spec.borderColor
+        : scheme.outlineVariant.withValues(alpha: 0.45);
 
     final errorMessage = validation.isValid
         ? null
@@ -946,14 +973,14 @@ class _FormulaBuilderSheetState extends State<_FormulaBuilderSheet> {
                 ),
                 decoration: BoxDecoration(
                   color: validation.isValid
-                      ? Colors.green.withValues(alpha: 0.12)
+                      ? okBg
                       : scheme.errorContainer.withValues(alpha: 0.55),
                   borderRadius: BorderRadius.circular(
                     spec.innerRadius(8).clamp(4.0, 12.0),
                   ),
                   border: Border.all(
                     color: validation.isValid
-                        ? Colors.green.withValues(alpha: 0.55)
+                        ? okBorder
                         : scheme.error.withValues(alpha: 0.65),
                   ),
                 ),
@@ -965,9 +992,7 @@ class _FormulaBuilderSheetState extends State<_FormulaBuilderSheet> {
                           ? Icons.check_circle_rounded
                           : Icons.error_outline_rounded,
                       size: 18,
-                      color: validation.isValid
-                          ? Colors.green.shade700
-                          : scheme.error,
+                      color: validation.isValid ? okFg : scheme.error,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -977,7 +1002,7 @@ class _FormulaBuilderSheetState extends State<_FormulaBuilderSheet> {
                             : '${strings.formulaErrorPrefix}: ${errorMessage ?? ''}${validation.errorOffset != null ? ' (${isRu ? 'позиция' : 'offset'}: ${validation.errorOffset! + 1})' : ''}',
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: validation.isValid
-                              ? Colors.green.shade800
+                              ? okFg
                               : scheme.onErrorContainer,
                           fontWeight: FontWeight.w600,
                           fontFeatures: spec.numericFeatures,
@@ -1095,22 +1120,30 @@ class _FormulaBuilderSheetState extends State<_FormulaBuilderSheet> {
                 ],
               ),
               SizedBox(height: spec.elementGap),
-              _ResponsivePair(
-                first: _NumericField(
-                  controller: _sampleRevCtrl,
-                  label: isRu
-                      ? 'Тестовая выручка (${currency.symbol})'
-                      : 'Sample revenue (${currency.symbol})',
-                  suffixText: currency.symbol,
-                  onChanged: (_) => setState(() {}),
-                ),
-                second: _NumericField(
+              if (_trackRevenue)
+                _ResponsivePair(
+                  first: _NumericField(
+                    controller: _sampleRevCtrl,
+                    label: isRu
+                        ? 'Тестовая выручка (${currency.symbol})'
+                        : 'Sample revenue (${currency.symbol})',
+                    suffixText: currency.symbol,
+                    onChanged: (_) => setState(() {}),
+                  ),
+                  second: _NumericField(
+                    controller: _sampleHoursCtrl,
+                    label: isRu ? 'Тестовые часы' : 'Sample hours',
+                    suffixText: isRu ? 'ч' : 'h',
+                    onChanged: (_) => setState(() {}),
+                  ),
+                )
+              else
+                _NumericField(
                   controller: _sampleHoursCtrl,
                   label: isRu ? 'Тестовые часы' : 'Sample hours',
                   suffixText: isRu ? 'ч' : 'h',
                   onChanged: (_) => setState(() {}),
                 ),
-              ),
               SizedBox(height: spec.elementGap),
               Container(
                 padding: const EdgeInsets.symmetric(
@@ -1122,7 +1155,7 @@ class _FormulaBuilderSheetState extends State<_FormulaBuilderSheet> {
                   borderRadius: BorderRadius.circular(
                     spec.innerRadius(10).clamp(6.0, 16.0),
                   ),
-                  border: Border.all(color: spec.borderColor),
+                  border: Border.all(color: safeBorderColor),
                 ),
                 child: Row(
                   children: [
@@ -1256,6 +1289,10 @@ class _TierRowEditor extends StatelessWidget {
   Widget build(BuildContext context) {
     final spec = StyleSpec.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final hasVisibleBorder = spec.borderWidth > 0 && spec.borderColor.a > 0;
+    final safeBorderColor = hasVisibleBorder
+        ? spec.borderColor
+        : scheme.outlineVariant.withValues(alpha: 0.45);
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
@@ -1263,7 +1300,7 @@ class _TierRowEditor extends StatelessWidget {
         borderRadius: BorderRadius.circular(
           spec.innerRadius(10).clamp(6.0, 16.0),
         ),
-        border: Border.all(color: spec.borderColor),
+        border: Border.all(color: safeBorderColor),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -1381,7 +1418,10 @@ class _PresetCard extends StatelessWidget {
                 spec.innerRadius(10).clamp(4.0, 12.0),
               ),
               border: Border.all(
-                color: spec.borderColor.withValues(alpha: 0.7),
+                color: (spec.borderWidth > 0 && spec.borderColor.a > 0
+                        ? spec.borderColor
+                        : scheme.outlineVariant)
+                    .withValues(alpha: 0.7),
               ),
             ),
             child: Text(
@@ -1421,7 +1461,12 @@ class _TokenInsertChip extends StatelessWidget {
     final bg = active
         ? scheme.primary.withValues(alpha: 0.14)
         : spec.surfaceElevated;
-    final borderColor = active ? scheme.primary : spec.borderColor;
+    final hasVisibleBorder = spec.borderWidth > 0 && spec.borderColor.a > 0;
+    final borderColor = active
+        ? scheme.primary
+        : (hasVisibleBorder
+              ? spec.borderColor
+              : scheme.outlineVariant.withValues(alpha: 0.45));
     final fg = active ? scheme.primary : scheme.onSurface;
 
     return TactilePressable(

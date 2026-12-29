@@ -6,8 +6,11 @@ import '../../../application/app_controller.dart';
 import '../../../core/l10n/strings.dart';
 import '../../../domain/finance_service.dart';
 import '../../../domain/models.dart';
+import '../../../shared/widgets/craft_selectors.dart';
 import '../../../shared/widgets/craft_surface.dart';
 import '../../shared/app_ui_helpers.dart';
+
+const _mainWorkplaceSentinel = '__main_workplace__';
 
 Future<void> showPayoutEditor(
   BuildContext context, {
@@ -16,6 +19,8 @@ Future<void> showPayoutEditor(
   PayoutKind? initialKind,
   DateTime? initialDate,
   int? initialAmountMinor,
+  String? initialWorkplaceId,
+  String? initialPeriodMonthIso,
 }) async {
   await showModalBottomSheet<void>(
     context: context,
@@ -27,6 +32,8 @@ Future<void> showPayoutEditor(
       initialKind: initialKind,
       initialDate: initialDate,
       initialAmountMinor: initialAmountMinor,
+      initialWorkplaceId: initialWorkplaceId,
+      initialPeriodMonthIso: initialPeriodMonthIso,
     ),
   );
 }
@@ -38,12 +45,16 @@ class _PayoutEditor extends ConsumerStatefulWidget {
     this.initialKind,
     this.initialDate,
     this.initialAmountMinor,
+    this.initialWorkplaceId,
+    this.initialPeriodMonthIso,
   });
   final AppState data;
   final Payout? existing;
   final PayoutKind? initialKind;
   final DateTime? initialDate;
   final int? initialAmountMinor;
+  final String? initialWorkplaceId;
+  final String? initialPeriodMonthIso;
 
   @override
   ConsumerState<_PayoutEditor> createState() => _PayoutEditorState();
@@ -54,6 +65,14 @@ class _PayoutEditorState extends ConsumerState<_PayoutEditor> {
       widget.existing?.date ?? widget.initialDate ?? DateTime.now();
   late PayoutKind kind =
       widget.existing?.kind ?? widget.initialKind ?? PayoutKind.advance;
+  late String? _workplaceId =
+      widget.existing?.workplaceId ??
+      widget.initialWorkplaceId ??
+      (widget.data.settings.featureModules.multiWorkplaceEnabled
+          ? widget.data.settings.activeWorkplaceId
+          : null);
+  late String? _pinnedPeriodMonthIso =
+      widget.initialPeriodMonthIso ?? widget.existing?.periodMonthIso;
   late final TextEditingController amount = TextEditingController(
     text: widget.existing != null
         ? (widget.existing!.amountMinor / 100).toStringAsFixed(2)
@@ -79,14 +98,57 @@ class _PayoutEditorState extends ConsumerState<_PayoutEditor> {
       firstDate: DateTime(2020),
       lastDate: DateTime(2100),
     );
-    if (picked != null) {
-      setState(() => date = picked);
+    if (!mounted || picked == null) return;
+    setState(() {
+      date = picked;
+      if (widget.initialPeriodMonthIso == null) {
+        _pinnedPeriodMonthIso = null;
+      }
+    });
+  }
+
+  String _formatPeriodIso(DateTime month) {
+    final y = month.year.toString().padLeft(4, '0');
+    final m = month.month.toString().padLeft(2, '0');
+    return '$y-$m';
+  }
+
+  String _resolvePeriodMonthIso(int amountMinor) {
+    if (widget.initialPeriodMonthIso != null) {
+      return widget.initialPeriodMonthIso!;
     }
+    if (_pinnedPeriodMonthIso != null &&
+        widget.existing != null &&
+        sameDay(date, widget.existing!.date) &&
+        kind == widget.existing!.kind &&
+        _workplaceId == widget.existing!.workplaceId) {
+      return _pinnedPeriodMonthIso!;
+    }
+    const finance = FinanceService();
+    final payment = finance.paymentForWorkplace(widget.data, _workplaceId);
+    final synthetic = Payout(
+      id: widget.existing?.id ?? '',
+      date: DateTime(date.year, date.month, date.day),
+      kind: kind,
+      amountMinor: amountMinor,
+      comment: '',
+      workplaceId: _workplaceId,
+      createdAt: date,
+      updatedAt: date,
+    );
+    final accrual = finance.payoutAccrualMonthFor(synthetic, payment);
+    return _formatPeriodIso(accrual);
   }
 
   Future<void> _submit() async {
+    final normalized = amount.text
+        .replaceAll(RegExp(r'\s+'), '')
+        .replaceAll(',', '.');
+    final parsedDouble = double.tryParse(normalized);
     final parsedAmount =
-        ((num.tryParse(amount.text.replaceAll(',', '.')) ?? 0) * 100).round();
+        parsedDouble != null && parsedDouble.isFinite && parsedDouble > 0
+        ? (parsedDouble * 100).round()
+        : 0;
     if (parsedAmount <= 0) {
       final isRu = widget.data.settings.language == AppLanguage.russian;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -101,7 +163,8 @@ class _PayoutEditorState extends ConsumerState<_PayoutEditor> {
       return;
     }
 
-    await ref
+    final resolvedPeriodIso = _resolvePeriodMonthIso(parsedAmount);
+    final saved = await ref
         .read(appControllerProvider.notifier)
         .savePayout(
           id: widget.existing?.id,
@@ -109,111 +172,230 @@ class _PayoutEditorState extends ConsumerState<_PayoutEditor> {
           kind: kind,
           amountMinor: parsedAmount,
           comment: comment.text,
+          workplaceId: _workplaceId,
+          periodMonthIso: resolvedPeriodIso,
         );
 
-    if (mounted) {
-      Navigator.pop(context);
-      final strings = Strings(widget.data.settings.language);
+    if (!mounted) return;
+    final strings = Strings(widget.data.settings.language);
+    if (!saved) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(strings.isRu ? 'Выплата сохранена' : 'Payout saved'),
-        ),
+        SnackBar(content: Text(strings.saveFailedError)),
       );
+      return;
     }
+    Navigator.pop(context);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(strings.isRu ? 'Выплата сохранена' : 'Payout saved'),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final strings = Strings(widget.data.settings.language);
     final locale = strings.isRu ? 'ru_RU' : 'en_US';
+    final multiWp = widget.data.settings.featureModules.multiWorkplaceEnabled;
+    final activeWorkplaces = widget.data.workplaces
+        .where((w) => !w.archived)
+        .toList();
+    final currentWp = _workplaceId == null
+        ? null
+        : widget.data.workplaces
+              .where((w) => w.id == _workplaceId)
+              .firstOrNull;
+    final showWorkplacePicker =
+        multiWp &&
+        widget.data.settings.activeWorkplaceId == null &&
+        activeWorkplaces.isNotEmpty;
+    final selectableWorkplaces = [
+      ...activeWorkplaces,
+      if (currentWp != null && currentWp.archived) currentWp,
+    ];
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        16,
-        20,
-        20 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    widget.existing == null
-                        ? strings.addPayout
-                        : (strings.isRu
-                              ? 'Редактировать выплату'
-                              : 'Edit payout'),
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          16,
+          20,
+          20 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.existing == null
+                          ? strings.addPayout
+                          : (strings.isRu
+                                ? 'Редактировать выплату'
+                                : 'Edit payout'),
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              SegmentedButton<PayoutKind>(
+                segments: [
+                  ButtonSegment(
+                    value: PayoutKind.advance,
+                    label: Text(strings.advance),
+                    icon: const Icon(Icons.savings_outlined),
+                  ),
+                  ButtonSegment(
+                    value: PayoutKind.salary,
+                    label: Text(strings.salary),
+                    icon: const Icon(Icons.account_balance_wallet_outlined),
+                  ),
+                ],
+                selected: {kind},
+                onSelectionChanged: (set) => setState(() {
+                  kind = set.first;
+                  if (widget.initialPeriodMonthIso == null) {
+                    _pinnedPeriodMonthIso = null;
+                  }
+                }),
+              ),
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                onPressed: _pickDate,
+                icon: const Icon(Icons.calendar_today_rounded),
+                label: Text(
+                  '${strings.payoutDate}: ${DateFormat.yMMMMd(locale).format(date)}',
                 ),
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close_rounded),
+              ),
+              if (showWorkplacePicker) ...[
+                const SizedBox(height: 12),
+                CraftCard(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  onTap: () async {
+                    final picked = await showCraftSelectorSheet<String>(
+                      context: context,
+                      title: strings.isRu ? 'Место работы' : 'Workplace',
+                      selectedValue: _workplaceId ?? _mainWorkplaceSentinel,
+                      isRussian: strings.isRu,
+                      items: [
+                        CraftOptionItem<String>(
+                          value: _mainWorkplaceSentinel,
+                          title: strings.isRu
+                              ? 'Основной профиль'
+                              : 'Default profile',
+                          icon: Icons.work_outline_rounded,
+                        ),
+                        for (final wp in selectableWorkplaces)
+                          CraftOptionItem<String>(
+                            value: wp.id,
+                            title: wp.archived
+                                ? '${wp.name} (${strings.isRu ? 'Архив' : 'Archived'})'
+                                : wp.name,
+                            accentColor: Color(wp.colorValue),
+                          ),
+                      ],
+                    );
+                    if (!mounted || picked == null) return;
+                    setState(() {
+                      _workplaceId = picked == _mainWorkplaceSentinel
+                          ? null
+                          : picked;
+                      if (widget.initialPeriodMonthIso == null) {
+                        _pinnedPeriodMonthIso = null;
+                      }
+                    });
+                  },
+                  child: Row(
+                    children: [
+                      if (currentWp != null)
+                        Container(
+                          width: 12,
+                          height: 12,
+                          decoration: BoxDecoration(
+                            color: Color(currentWp.colorValue),
+                            shape: BoxShape.circle,
+                          ),
+                        )
+                      else
+                        Icon(
+                          Icons.storefront_rounded,
+                          size: 20,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          strings.isRu ? 'Место работы' : 'Workplace',
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ),
+                      Flexible(
+                        child: Text(
+                          currentWp?.name ??
+                              (strings.isRu
+                                  ? 'Основной профиль'
+                                  : 'Default profile'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.unfold_more_rounded,
+                        size: 18,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ],
+                  ),
                 ),
               ],
-            ),
-            const SizedBox(height: 16),
-            SegmentedButton<PayoutKind>(
-              segments: [
-                ButtonSegment(
-                  value: PayoutKind.advance,
-                  label: Text(strings.advance),
-                  icon: const Icon(Icons.savings_outlined),
+              const SizedBox(height: 16),
+              TextField(
+                controller: amount,
+                autofocus: widget.existing == null,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
                 ),
-                ButtonSegment(
-                  value: PayoutKind.salary,
-                  label: Text(strings.salary),
-                  icon: const Icon(Icons.account_balance_wallet_outlined),
+                decoration: InputDecoration(
+                  labelText: strings.payoutAmount,
+                  prefixIcon: const Icon(Icons.payments_outlined),
+                  suffixText: widget.data.settings.currency.symbol,
                 ),
-              ],
-              selected: {kind},
-              onSelectionChanged: (set) => setState(() => kind = set.first),
-            ),
-            const SizedBox(height: 16),
-            OutlinedButton.icon(
-              onPressed: _pickDate,
-              icon: const Icon(Icons.calendar_today_rounded),
-              label: Text(
-                '${strings.payoutDate}: ${DateFormat.yMMMMd(locale).format(date)}',
               ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: amount,
-              autofocus: widget.existing == null,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
+              const SizedBox(height: 16),
+              TextField(
+                controller: comment,
+                decoration: InputDecoration(
+                  labelText: strings.isRu
+                      ? 'Комментарий (необязательно)'
+                      : 'Comment (optional)',
+                  prefixIcon: const Icon(Icons.notes_rounded),
+                ),
               ),
-              decoration: InputDecoration(
-                labelText: strings.payoutAmount,
-                prefixIcon: const Icon(Icons.payments_outlined),
-                suffixText: widget.data.settings.currency.symbol,
+              const SizedBox(height: 24),
+              FilledButton.icon(
+                onPressed: _submit,
+                icon: const Icon(Icons.check_circle_outline_rounded),
+                label: Text(strings.save),
               ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: comment,
-              decoration: InputDecoration(
-                labelText: strings.isRu
-                    ? 'Комментарий (необязательно)'
-                    : 'Comment (optional)',
-                prefixIcon: const Icon(Icons.notes_rounded),
-              ),
-            ),
-            const SizedBox(height: 24),
-            FilledButton.icon(
-              onPressed: _submit,
-              icon: const Icon(Icons.check_circle_outline_rounded),
-              label: Text(strings.save),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -314,12 +496,18 @@ class PayoutSummaryCard extends StatelessWidget {
       ),
     );
     if (shouldRecord == true && context.mounted) {
+      final m = status.unrecordedPayoutMonth;
+      final periodIso = m != null
+          ? '${m.year.toString().padLeft(4, '0')}-${m.month.toString().padLeft(2, '0')}'
+          : null;
       await showPayoutEditor(
         context,
         data: data,
         initialKind: unrecordedKind,
         initialDate: status.unrecordedPayoutDate,
         initialAmountMinor: status.unrecordedPayoutAmountMinor,
+        initialWorkplaceId: workplaceId,
+        initialPeriodMonthIso: periodIso,
       );
     }
   }
@@ -637,7 +825,16 @@ class PayoutsSection extends StatelessWidget {
     final strings = Strings(data.settings.language);
     final locale = strings.isRu ? 'ru_RU' : 'en_US';
     final scheme = Theme.of(context).colorScheme;
-    final payouts = [...data.payouts]..sort((a, b) => b.date.compareTo(a.date));
+    final multiWp = data.settings.featureModules.multiWorkplaceEnabled;
+    final activeWorkplaceId = multiWp ? data.settings.activeWorkplaceId : null;
+    final payouts = data.payouts.where((p) {
+      if (activeWorkplaceId != null && p.workplaceId != activeWorkplaceId) {
+        return false;
+      }
+      return true;
+    }).toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
+    final workplacesById = {for (final w in data.workplaces) w.id: w};
 
     return Card(
       margin: EdgeInsets.zero,
@@ -704,6 +901,12 @@ class PayoutsSection extends StatelessWidget {
                   final kindName = item.kind == PayoutKind.advance
                       ? strings.advance
                       : strings.salary;
+                  final itemWp =
+                      activeWorkplaceId == null &&
+                          multiWp &&
+                          item.workplaceId != null
+                      ? workplacesById[item.workplaceId]
+                      : null;
                   return ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: CircleAvatar(
@@ -724,8 +927,24 @@ class PayoutsSection extends StatelessWidget {
                       '$kindName: ${money(data, item.amountMinor)}',
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
-                    subtitle: Text(
-                      '${DateFormat.yMMMMd(locale).format(item.date)}${item.comment.isNotEmpty ? " · ${item.comment}" : ""}',
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '${DateFormat.yMMMMd(locale).format(item.date)}${item.comment.isNotEmpty ? " · ${item.comment}" : ""}',
+                        ),
+                        if (itemWp != null) ...[
+                          const SizedBox(height: 4),
+                          CraftPill(
+                            label: itemWp.name,
+                            color: Color(itemWp.colorValue).withValues(
+                              alpha: 0.14,
+                            ),
+                            foregroundColor: scheme.onSurface,
+                          ),
+                        ],
+                      ],
                     ),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -781,7 +1000,16 @@ class PayoutsSection extends StatelessWidget {
                               ),
                             );
                             if (confirm == true) {
-                              await controller.deletePayout(item.id);
+                              final deleted = await controller.deletePayout(
+                                item.id,
+                              );
+                              if (!deleted && context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(strings.saveFailedError),
+                                  ),
+                                );
+                              }
                             }
                           },
                         ),
@@ -799,31 +1027,31 @@ class PayoutsSection extends StatelessWidget {
   void _showAdaptiveSalarySheet(BuildContext context, Payout payout) {
     final strings = Strings(data.settings.language);
     final scheme = Theme.of(context).colorScheme;
-    final periodMonth = const FinanceService().advanceAccrualMonth(
-      payout.date,
-      advanceDay: data.payment.advanceDay,
-      salaryDay: data.payment.salaryDay,
-    );
-    final periodStart = DateTime(
-      periodMonth.year,
-      periodMonth.month,
-      1,
-    ).subtract(const Duration(days: 1));
+    const finance = FinanceService();
+    final wpPayment = finance.paymentForWorkplace(data, payout.workplaceId);
+    final periodMonth = finance.payoutAccrualMonthFor(payout, wpPayment);
+    final periodStart = DateTime(periodMonth.year, periodMonth.month, 1);
     final periodEnd = DateTime(periodMonth.year, periodMonth.month + 1, 0);
     final periodShifts = data.shifts.where((s) {
+      if (s.workplaceId != payout.workplaceId) return false;
       final shiftDate = DateTime(s.date.year, s.date.month, s.date.day);
-      return shiftDate.isAfter(periodStart) && !shiftDate.isAfter(periodEnd);
+      return !shiftDate.isBefore(periodStart) && !shiftDate.isAfter(periodEnd);
     }).toList();
-    final excludedCount = periodShifts
+    final includedShifts = periodShifts
         .where(
           (s) =>
-              s.manualEarningsMinor != null || s.customDailyRateMinor != null,
+              s.kind.isWorking &&
+              s.manualEarningsMinor == null &&
+              s.customDailyRateMinor == null &&
+              s.customHourlyRateMinor == null,
         )
-        .length;
-    final includedCount = periodShifts.length - excludedCount;
-    final amountCtrl = TextEditingController(
-      text: (payout.amountMinor / 100).toStringAsFixed(0),
-    );
+        .toList();
+    final includedCount = includedShifts.length;
+    final excludedCount = periodShifts.length - includedCount;
+    final initialAmountText = payout.amountMinor % 100 == 0
+        ? (payout.amountMinor ~/ 100).toString()
+        : (payout.amountMinor / 100.0).toStringAsFixed(2);
+    final amountCtrl = TextEditingController(text: initialAmountText);
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -831,104 +1059,132 @@ class PayoutsSection extends StatelessWidget {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.fromLTRB(
-          24,
-          20,
-          24,
-          MediaQuery.of(ctx).viewInsets.bottom + 24,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              strings.isRu ? 'Адаптивная зарплата' : 'Adaptive Salary',
-              style: Theme.of(
-                ctx,
-              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              strings.isRu
-                  ? 'Аванс — ${data.payment.advancePercent}% от заработка за месяц. Укажи фактически полученную сумму: пересчёт распределит её долю между $includedCount рабочими сменами месяца; обычная дневная ставка останется не выше ${money(data, data.payment.dailyRateMinor)}.'
-                  : 'Advance is ${data.payment.advancePercent}% of monthly earnings. Enter the actual amount received to adjust $includedCount shifts in the accrual month.',
-              style: Theme.of(
-                ctx,
-              ).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-            if (excludedCount > 0) ...[
-              const SizedBox(height: 4),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            24,
+            20,
+            24,
+            MediaQuery.of(ctx).viewInsets.bottom + 24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Text(
-                strings.isRu
-                    ? '⚠ $excludedCount смен с индивидуальной ставкой — не изменятся.'
-                    : '⚠ $excludedCount shift${excludedCount == 1 ? "" : "s"} with custom rate — unchanged.',
+                strings.isRu ? 'Адаптивная зарплата' : 'Adaptive Salary',
                 style: Theme.of(
                   ctx,
-                ).textTheme.bodySmall?.copyWith(color: scheme.error),
+                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
               ),
-            ],
-            const SizedBox(height: 16),
-            TextField(
-              controller: amountCtrl,
-              keyboardType: TextInputType.number,
-              autofocus: true,
-              decoration: InputDecoration(
-                labelText: strings.isRu
-                    ? 'Сумма аванса (${data.settings.currency.symbol})'
-                    : 'Advance amount (${data.settings.currency.symbol})',
-                border: const OutlineInputBorder(),
-                prefixIcon: const Icon(Icons.payments_outlined),
+              const SizedBox(height: 8),
+              Text(
+                strings.isRu
+                    ? 'Аванс — ${wpPayment.advancePercent}% от заработка за месяц. Укажи фактически полученную сумму: пересчёт распределит её долю между $includedCount рабочими сменами месяца.'
+                    : 'Advance is ${wpPayment.advancePercent}% of monthly earnings. Enter the actual amount received to adjust $includedCount working shifts in the accrual month.',
+                style: Theme.of(
+                  ctx,
+                ).textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
               ),
-            ),
-            const SizedBox(height: 20),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => Navigator.pop(ctx),
-                    child: Text(strings.cancel),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: FilledButton.icon(
-                    icon: const Icon(Icons.check_rounded, size: 18),
-                    label: Text(strings.isRu ? 'Применить' : 'Apply'),
-                    onPressed: includedCount == 0
-                        ? null
-                        : () async {
-                            final raw = amountCtrl.text.trim().replaceAll(
-                              ',',
-                              '.',
-                            );
-                            final amount = double.tryParse(raw);
-                            if (amount == null || amount <= 0) return;
-                            Navigator.pop(ctx);
-                            final newRate = await controller
-                                .recalculateShiftsForPayout(
-                                  payout: payout,
-                                  actualAmountMinor: (amount * 100).round(),
-                                );
-                            if (context.mounted && newRate > 0) {
-                              final rateStr = money(data, newRate);
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    strings.isRu
-                                        ? '✓ Пересчитано. Ставка за день: $rateStr'
-                                        : '✓ Recalculated. Daily rate: $rateStr',
-                                  ),
-                                  duration: const Duration(seconds: 4),
-                                ),
-                              );
-                            }
-                          },
-                  ),
+              if (excludedCount > 0) ...[
+                const SizedBox(height: 4),
+                Text(
+                  strings.isRu
+                      ? '⚠ $excludedCount смен с индивидуальной ставкой или отсутствием — не изменятся.'
+                      : '⚠ $excludedCount shift${excludedCount == 1 ? "" : "s"} with custom rate or absence — unchanged.',
+                  style: Theme.of(
+                    ctx,
+                  ).textTheme.bodySmall?.copyWith(color: scheme.error),
                 ),
               ],
-            ),
-          ],
+              const SizedBox(height: 16),
+              TextField(
+                controller: amountCtrl,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: strings.isRu
+                      ? 'Сумма аванса (${data.settings.currency.symbol})'
+                      : 'Advance amount (${data.settings.currency.symbol})',
+                  border: const OutlineInputBorder(),
+                  prefixIcon: const Icon(Icons.payments_outlined),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: Text(strings.cancel),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton.icon(
+                      icon: const Icon(Icons.check_rounded, size: 18),
+                      label: Text(strings.isRu ? 'Применить' : 'Apply'),
+                      onPressed: includedCount == 0
+                          ? null
+                          : () async {
+                              final raw = amountCtrl.text
+                                  .replaceAll(RegExp(r'\s+'), '')
+                                  .replaceAll(',', '.');
+                              final amount = double.tryParse(raw);
+                              if (amount == null ||
+                                  !amount.isFinite ||
+                                  amount <= 0) {
+                                ScaffoldMessenger.of(ctx).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      strings.isRu
+                                          ? 'Введите корректную сумму больше нуля'
+                                          : 'Enter a valid amount greater than zero',
+                                    ),
+                                  ),
+                                );
+                                return;
+                              }
+                              Navigator.pop(ctx);
+                              final newRate = await controller
+                                  .recalculateShiftsForPayout(
+                                    payout: payout,
+                                    actualAmountMinor: (amount * 100).round(),
+                                  );
+                              if (!context.mounted) return;
+                              if (newRate > 0) {
+                                final rateStr = money(data, newRate);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      strings.isRu
+                                          ? '✓ Пересчитано. Ставка за период: $rateStr'
+                                          : '✓ Recalculated. Period rate: $rateStr',
+                                    ),
+                                    duration: const Duration(seconds: 4),
+                                  ),
+                                );
+                              } else {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      strings.isRu
+                                          ? 'Не удалось пересчитать смены: проверьте сумму и смены за месяц'
+                                          : 'Could not recalculate shifts: check the amount and shifts in period',
+                                    ),
+                                  ),
+                                );
+                              }
+                            },
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     ).whenComplete(amountCtrl.dispose);

@@ -4,7 +4,9 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
 import androidx.annotation.Keep
@@ -28,6 +30,21 @@ class ApertureCalendarWidgetProvider : AppWidgetProvider() {
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
         MidnightWidgetRefreshReceiver.scheduleNextMidnight(context)
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        MidnightWidgetRefreshReceiver.cancelIfNoWidgets(context)
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        updateSingleWidget(context, appWidgetManager, appWidgetId)
     }
 
     companion object {
@@ -68,9 +85,16 @@ class ApertureCalendarWidgetProvider : AppWidgetProvider() {
                 isDark = snap.isDark,
                 accentColor = snap.accentColor,
             )
+            val (widthDp, heightDp) = WidgetStateStore.resolveWidgetSizeDp(
+                context = context,
+                appWidgetManager = appWidgetManager,
+                appWidgetId = appWidgetId,
+                defaultWidthDp = 320,
+                defaultHeightDp = 228,
+            )
             val bg = WidgetStyleCanvasRenderer.renderBackground(
-                widthDp = 320,
-                heightDp = 228,
+                widthDp = widthDp,
+                heightDp = heightDp,
                 style = snap.style,
                 isDark = snap.isDark,
                 accentColor = snap.accentColor,
@@ -95,32 +119,32 @@ class ApertureCalendarWidgetProvider : AppWidgetProvider() {
                 views.setTextColor(R.id.widget_shift_line, palette.mutedText)
             } else {
                 views.setViewVisibility(R.id.widget_week_strip, View.VISIBLE)
-                if (snap.workplaceName.isNotBlank()) {
-                    views.setViewVisibility(R.id.widget_workplace_badge_wrap, View.VISIBLE)
-                    views.setTextViewText(R.id.widget_workplace_badge, snap.workplaceName)
-                    views.setTextColor(R.id.widget_workplace_badge, palette.badgeText)
-                    views.setImageViewBitmap(
-                        R.id.widget_workplace_badge_bg,
-                        WidgetStyleCanvasRenderer.renderRoundedBox(
-                            widthPx = 112,
-                            heightPx = 32,
-                            fillColor = palette.badgeBg,
-                            borderColor = palette.accent,
-                            borderWidthPx = 1.5f,
-                            radiusPx = WidgetStyleCanvasRenderer.boxRadiusFor(snap.style),
-                        ),
-                    )
-                } else {
-                    views.setViewVisibility(R.id.widget_workplace_badge_wrap, View.GONE)
-                }
+                WidgetStateStore.bindWorkplaceBadge(views, snap, palette)
 
-                val days = if (snap.calendarDays.size >= 7) {
-                    snap.calendarDays.take(7)
-                } else {
-                    fallbackSevenDays(snap.isRussian)
-                }
+                val days = resolveSevenDays(snap)
                 val sharp = snap.style == WidgetDesignStyle.SWISS || snap.style == WidgetDesignStyle.NEOBRUTALISM
                 val cellRadius = WidgetStyleCanvasRenderer.boxRadiusFor(snap.style)
+
+                // Reuse identical Bitmap instances so RemoteViews.BitmapCache serializes at most
+                // 2 day-cell backgrounds and 1 dot per status color across the Binder Parcel.
+                val todayCellBg = WidgetStyleCanvasRenderer.renderRoundedBox(
+                    widthPx = 64,
+                    heightPx = 88,
+                    fillColor = palette.todayCellBg,
+                    borderColor = palette.accent,
+                    borderWidthPx = 2f,
+                    radiusPx = cellRadius,
+                )
+                val normalCellBg = WidgetStyleCanvasRenderer.renderRoundedBox(
+                    widthPx = 64,
+                    heightPx = 88,
+                    fillColor = palette.dayCellBg,
+                    borderColor = Color.TRANSPARENT,
+                    borderWidthPx = 0f,
+                    radiusPx = cellRadius,
+                )
+                val dotBitmaps = HashMap<Int, Bitmap>(4)
+
                 for (i in 0 until 7) {
                     val day = days[i]
                     views.setTextViewText(DAY_WD_IDS[i], day.weekday)
@@ -135,15 +159,9 @@ class ApertureCalendarWidgetProvider : AppWidgetProvider() {
                     )
                     views.setImageViewBitmap(
                         DAY_BG_IDS[i],
-                        WidgetStyleCanvasRenderer.renderRoundedBox(
-                            widthPx = 64,
-                            heightPx = 88,
-                            fillColor = if (day.isToday) palette.todayCellBg else palette.dayCellBg,
-                            borderColor = if (day.isToday) palette.accent else Color.TRANSPARENT,
-                            borderWidthPx = if (day.isToday) 2f else 0f,
-                            radiusPx = cellRadius,
-                        ),
+                        if (day.isToday) todayCellBg else normalCellBg,
                     )
+
                     val dotColor = when {
                         day.kind == "extra" -> 0xFFF59E0B.toInt()
                         day.kind == "vacation" -> 0xFF38BDF8.toInt()
@@ -154,31 +172,67 @@ class ApertureCalendarWidgetProvider : AppWidgetProvider() {
                     if (dotColor == Color.TRANSPARENT) {
                         views.setViewVisibility(DAY_DOT_IDS[i], View.INVISIBLE)
                     } else {
+                        val dotBitmap = dotBitmaps.getOrPut(dotColor) {
+                            WidgetStyleCanvasRenderer.renderPillDot(24, 8, dotColor, sharp)
+                        }
                         views.setViewVisibility(DAY_DOT_IDS[i], View.VISIBLE)
-                        views.setImageViewBitmap(
-                            DAY_DOT_IDS[i],
-                            WidgetStyleCanvasRenderer.renderPillDot(24, 8, dotColor, sharp),
-                        )
+                        views.setImageViewBitmap(DAY_DOT_IDS[i], dotBitmap)
                     }
                 }
 
-                val shiftDisplay = if (!snap.hasSyncedData) {
-                    if (snap.isRussian) "Откройте приложение для синхронизации" else "Open app to sync schedule"
-                } else {
-                    snap.shiftLine.ifBlank {
-                        val status = snap.resolvedShiftStatus()
-                        if (snap.shiftTime.isNotBlank()) "$status • ${snap.shiftTime}" else status
-                    }
-                }
-                views.setTextViewText(R.id.widget_shift_line, shiftDisplay)
+                views.setTextViewText(R.id.widget_shift_line, snap.resolvedShiftLine())
 
                 val isScheduleOnly = snap.privacyMode == "scheduleOnly"
-                if (isScheduleOnly) {
+                if (!snap.hasSyncedData) {
+                    views.setViewVisibility(R.id.widget_goal_progress_bar, View.VISIBLE)
+                    views.setImageViewBitmap(
+                        R.id.widget_goal_progress_bar,
+                        WidgetStyleCanvasRenderer.renderProgressBar(
+                            widthPx = 280,
+                            heightPx = 12,
+                            progress = 0f,
+                            style = snap.style,
+                            isDark = snap.isDark,
+                            accentColor = snap.accentColor,
+                        ),
+                    )
+                    views.setViewVisibility(R.id.widget_goal_text, View.VISIBLE)
+                    views.setTextViewText(
+                        R.id.widget_goal_text,
+                        if (snap.isRussian) "Цель дохода синхронизируется при входе" else "Goal pace syncs after opening app",
+                    )
+                } else if (snap.isMonthStale()) {
+                    views.setViewVisibility(R.id.widget_goal_progress_bar, View.GONE)
+                    views.setViewVisibility(R.id.widget_goal_text, View.VISIBLE)
+                    views.setTextViewText(
+                        R.id.widget_goal_text,
+                        if (snap.isRussian) "Новый месяц — откройте приложение" else "New month — open app",
+                    )
+                } else if (isScheduleOnly) {
                     views.setViewVisibility(R.id.widget_goal_progress_bar, View.GONE)
                     views.setViewVisibility(R.id.widget_goal_text, View.VISIBLE)
                     views.setTextViewText(
                         R.id.widget_goal_text,
                         if (snap.isRussian) "Только расписание" else "Schedule only",
+                    )
+                } else if (snap.hideMoney) {
+                    views.setViewVisibility(R.id.widget_goal_progress_bar, View.GONE)
+                    views.setViewVisibility(R.id.widget_goal_text, View.VISIBLE)
+                    views.setTextViewText(
+                        R.id.widget_goal_text,
+                        if (snap.hasGoal) {
+                            if (snap.isRussian) "Цель: ••••" else "Goal: ••••"
+                        } else {
+                            if (snap.isRussian) "Суммы скрыты" else "Amounts hidden"
+                        },
+                    )
+                } else if (!snap.hasGoal) {
+                    // Never fall back to moneyLine when goals module is disabled or empty.
+                    views.setViewVisibility(R.id.widget_goal_progress_bar, View.GONE)
+                    views.setViewVisibility(R.id.widget_goal_text, View.VISIBLE)
+                    views.setTextViewText(
+                        R.id.widget_goal_text,
+                        if (snap.isRussian) "Цель дохода не задана" else "No active income goal",
                     )
                 } else {
                     views.setViewVisibility(R.id.widget_goal_progress_bar, View.VISIBLE)
@@ -192,15 +246,10 @@ class ApertureCalendarWidgetProvider : AppWidgetProvider() {
                     )
                     views.setImageViewBitmap(R.id.widget_goal_progress_bar, bar)
 
-                    val goalDisplay = if (!snap.hasSyncedData) {
-                        if (snap.isRussian) "Цель дохода синхронизируется при входе" else "Goal pace syncs after opening app"
-                    } else {
-                        snap.goalText.ifBlank {
-                            snap.paceText.ifBlank {
-                                snap.moneyLine.ifBlank {
-                                    if (snap.isRussian) "Цель дохода не задана" else "No active income goal"
-                                }
-                            }
+                    val paceParts = listOf(snap.goalRemaining, snap.paceText).filter { it.isNotBlank() }
+                    val goalDisplay = snap.goalText.ifBlank {
+                        paceParts.joinToString(" • ").ifBlank {
+                            if (snap.isRussian) "Цель дохода активна" else "Active income goal"
                         }
                     }
                     views.setViewVisibility(R.id.widget_goal_text, View.VISIBLE)
@@ -215,21 +264,29 @@ class ApertureCalendarWidgetProvider : AppWidgetProvider() {
             appWidgetManager.updateAppWidget(appWidgetId, views)
         }
 
-        private fun fallbackSevenDays(isRu: Boolean): List<WidgetCalendarDay> {
-            val locale = if (isRu) Locale.forLanguageTag("ru") else Locale.US
+        private fun resolveSevenDays(snap: WidgetSnapshot): List<WidgetCalendarDay> {
+            val cached = snap.calendarDays
+            if (cached.size >= 7) {
+                return cached.take(7)
+            }
+            val locale = if (snap.isRussian) Locale.forLanguageTag("ru") else Locale.US
             val isoFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
             val wdFmt = SimpleDateFormat("EE", locale)
-            val cal = Calendar.getInstance()
-            val todayIso = isoFmt.format(cal.time)
-            cal.firstDayOfWeek = Calendar.MONDAY
-            cal.set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
+            val todayCal = Calendar.getInstance()
+            val todayIso = isoFmt.format(todayCal.time)
 
-            val list = ArrayList<WidgetCalendarDay>(7)
-            for (i in 0 until 7) {
+            val result = ArrayList<WidgetCalendarDay>(7)
+            result.addAll(cached)
+
+            // Pad remaining slots forward from today (or after the last cached day) so the strip
+            // always shows 7 consecutive days even near the tail of the 21-day offline window.
+            val cal = Calendar.getInstance()
+            cal.add(Calendar.DAY_OF_YEAR, result.size)
+            while (result.size < 7) {
                 val iso = isoFmt.format(cal.time)
                 val wd = wdFmt.format(cal.time).replaceFirstChar { it.uppercase() }.take(2)
                 val dayNum = cal.get(Calendar.DAY_OF_MONTH).toString()
-                list.add(
+                result.add(
                     WidgetCalendarDay(
                         dateIso = iso,
                         weekday = wd,
@@ -241,7 +298,7 @@ class ApertureCalendarWidgetProvider : AppWidgetProvider() {
                 )
                 cal.add(Calendar.DAY_OF_YEAR, 1)
             }
-            return list
+            return result
         }
     }
 }

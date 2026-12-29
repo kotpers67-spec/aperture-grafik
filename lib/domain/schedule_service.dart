@@ -66,7 +66,7 @@ class ScheduleService {
       schedule.end.hour,
       schedule.end.minute,
     );
-    return schedule.end.minutesSinceMidnight <
+    return schedule.end.minutesSinceMidnight <=
             schedule.start.minutesSinceMidnight
         ? DateTime(
             date.year,

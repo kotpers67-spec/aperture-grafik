@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
 import androidx.annotation.Keep
@@ -24,6 +25,21 @@ class ApertureStatsWidgetProvider : AppWidgetProvider() {
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
         MidnightWidgetRefreshReceiver.scheduleNextMidnight(context)
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        MidnightWidgetRefreshReceiver.cancelIfNoWidgets(context)
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        updateSingleWidget(context, appWidgetManager, appWidgetId)
     }
 
     companion object {
@@ -47,9 +63,16 @@ class ApertureStatsWidgetProvider : AppWidgetProvider() {
                 isDark = snap.isDark,
                 accentColor = snap.accentColor,
             )
+            val (widthDp, heightDp) = WidgetStateStore.resolveWidgetSizeDp(
+                context = context,
+                appWidgetManager = appWidgetManager,
+                appWidgetId = appWidgetId,
+                defaultWidthDp = 180,
+                defaultHeightDp = 180,
+            )
             val bg = WidgetStyleCanvasRenderer.renderBackground(
-                widthDp = 180,
-                heightDp = 180,
+                widthDp = widthDp,
+                heightDp = heightDp,
                 style = snap.style,
                 isDark = snap.isDark,
                 accentColor = snap.accentColor,
@@ -63,6 +86,8 @@ class ApertureStatsWidgetProvider : AppWidgetProvider() {
             views.setTextColor(R.id.widget_worked_hours, palette.secondaryText)
             views.setTextColor(R.id.widget_goal_pace, palette.mutedText)
 
+            val formattedShifts = WidgetStateStore.formatShiftsCount(snap.shiftsCount, snap.isRussian)
+
             if (!snap.enabled) {
                 views.setTextViewText(
                     R.id.widget_month_earnings,
@@ -71,43 +96,89 @@ class ApertureStatsWidgetProvider : AppWidgetProvider() {
                 views.setTextColor(R.id.widget_month_earnings, palette.mutedText)
                 views.setViewVisibility(R.id.widget_worked_hours, View.GONE)
                 views.setViewVisibility(R.id.widget_goal_progress_bar, View.GONE)
+                views.setViewVisibility(R.id.widget_goal_pace, View.VISIBLE)
                 views.setTextViewText(
                     R.id.widget_goal_pace,
                     if (snap.isRussian) "Виджет отключён" else "Widget disabled",
                 )
+            } else if (!snap.hasSyncedData) {
+                views.setTextViewText(R.id.widget_month_earnings, "0")
+                views.setViewVisibility(R.id.widget_worked_hours, View.VISIBLE)
+                views.setTextViewText(
+                    R.id.widget_worked_hours,
+                    if (snap.isRussian) "Откройте приложение" else "Open app to sync",
+                )
+                views.setViewVisibility(R.id.widget_goal_progress_bar, View.VISIBLE)
+                views.setImageViewBitmap(
+                    R.id.widget_goal_progress_bar,
+                    WidgetStyleCanvasRenderer.renderProgressBar(
+                        widthPx = 220,
+                        heightPx = 10,
+                        progress = 0f,
+                        style = snap.style,
+                        isDark = snap.isDark,
+                        accentColor = snap.accentColor,
+                    ),
+                )
+                views.setViewVisibility(R.id.widget_goal_pace, View.VISIBLE)
+                views.setTextViewText(
+                    R.id.widget_goal_pace,
+                    if (snap.isRussian) "Цель обновится при входе" else "Goal syncs on open",
+                )
+            } else if (snap.isMonthStale()) {
+                if (snap.privacyMode == "scheduleOnly") {
+                    views.setTextViewText(
+                        R.id.widget_month_earnings,
+                        if (snap.isRussian) "Новый месяц" else "New month",
+                    )
+                    views.setViewVisibility(R.id.widget_worked_hours, View.VISIBLE)
+                    views.setTextViewText(
+                        R.id.widget_worked_hours,
+                        if (snap.isRussian) "Откройте приложение" else "Open app",
+                    )
+                    views.setViewVisibility(R.id.widget_goal_progress_bar, View.GONE)
+                    views.setViewVisibility(R.id.widget_goal_pace, View.VISIBLE)
+                    views.setTextViewText(
+                        R.id.widget_goal_pace,
+                        if (snap.isRussian) "Только расписание" else "Schedule only",
+                    )
+                } else {
+                    views.setTextViewText(R.id.widget_month_earnings, "—")
+                    views.setTextColor(R.id.widget_month_earnings, palette.mutedText)
+                    views.setViewVisibility(R.id.widget_worked_hours, View.VISIBLE)
+                    views.setTextViewText(
+                        R.id.widget_worked_hours,
+                        if (snap.isRussian) "Новый месяц — откройте приложение" else "New month — open app",
+                    )
+                    views.setViewVisibility(R.id.widget_goal_progress_bar, View.GONE)
+                    views.setViewVisibility(R.id.widget_goal_pace, View.GONE)
+                }
             } else if (snap.privacyMode == "scheduleOnly") {
                 views.setTextViewText(
                     R.id.widget_month_earnings,
                     snap.workedHours.ifBlank {
-                        snap.shiftsCount.ifBlank { if (snap.isRussian) "График" else "Schedule" }
+                        formattedShifts.ifBlank { if (snap.isRussian) "График" else "Schedule" }
                     },
                 )
-                if (snap.shiftsCount.isNotBlank() && snap.workedHours.isNotBlank()) {
+                if (formattedShifts.isNotBlank() && snap.workedHours.isNotBlank()) {
                     views.setViewVisibility(R.id.widget_worked_hours, View.VISIBLE)
-                    views.setTextViewText(R.id.widget_worked_hours, snap.shiftsCount)
+                    views.setTextViewText(R.id.widget_worked_hours, formattedShifts)
                 } else {
                     views.setViewVisibility(R.id.widget_worked_hours, View.GONE)
                 }
                 views.setViewVisibility(R.id.widget_goal_progress_bar, View.GONE)
+                views.setViewVisibility(R.id.widget_goal_pace, View.VISIBLE)
                 views.setTextViewText(
                     R.id.widget_goal_pace,
                     if (snap.isRussian) "Только расписание" else "Schedule only",
                 )
             } else {
-                val earningsText = if (!snap.hasSyncedData) {
-                    "0"
-                } else {
-                    snap.monthEarnings.ifBlank { snap.moneyLine.ifBlank { "—" } }
-                }
+                val earningsText = snap.monthEarnings.ifBlank { "—" }
                 views.setTextViewText(R.id.widget_month_earnings, earningsText)
 
-                val hoursDisplay = if (!snap.hasSyncedData) {
-                    if (snap.isRussian) "Откройте приложение" else "Open app to sync"
-                } else {
-                    listOf(snap.workedHours, snap.shiftsCount)
-                        .filter { it.isNotBlank() }
-                        .joinToString(" • ")
-                }
+                val hoursDisplay = listOf(snap.workedHours, formattedShifts)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" • ")
                 if (hoursDisplay.isNotBlank()) {
                     views.setViewVisibility(R.id.widget_worked_hours, View.VISIBLE)
                     views.setTextViewText(R.id.widget_worked_hours, hoursDisplay)
@@ -115,29 +186,39 @@ class ApertureStatsWidgetProvider : AppWidgetProvider() {
                     views.setViewVisibility(R.id.widget_worked_hours, View.GONE)
                 }
 
-                views.setViewVisibility(R.id.widget_goal_progress_bar, View.VISIBLE)
-                val bar = WidgetStyleCanvasRenderer.renderProgressBar(
-                    widthPx = 220,
-                    heightPx = 10,
-                    progress = snap.goalProgress,
-                    style = snap.style,
-                    isDark = snap.isDark,
-                    accentColor = snap.accentColor,
-                )
-                views.setImageViewBitmap(R.id.widget_goal_progress_bar, bar)
-
-                val paceDisplay = if (!snap.hasSyncedData) {
-                    if (snap.isRussian) "Цель обновится при входе" else "Goal syncs on open"
-                } else {
-                    listOf(snap.goalRemaining, snap.paceText)
-                        .firstOrNull { it.isNotBlank() }
-                        ?: snap.goalText
-                }
-                if (paceDisplay.isNotBlank()) {
+                if (!snap.hasGoal) {
+                    views.setViewVisibility(R.id.widget_goal_progress_bar, View.GONE)
+                    views.setViewVisibility(R.id.widget_goal_pace, View.GONE)
+                } else if (snap.hideMoney) {
+                    views.setViewVisibility(R.id.widget_goal_progress_bar, View.GONE)
+                    val paceParts = listOf(snap.goalRemaining, snap.paceText).filter { it.isNotBlank() }
+                    val paceDisplay = paceParts.joinToString(" • ").ifBlank { "••••" }
                     views.setViewVisibility(R.id.widget_goal_pace, View.VISIBLE)
                     views.setTextViewText(R.id.widget_goal_pace, paceDisplay)
                 } else {
-                    views.setViewVisibility(R.id.widget_goal_pace, View.GONE)
+                    views.setViewVisibility(R.id.widget_goal_progress_bar, View.VISIBLE)
+                    val bar = WidgetStyleCanvasRenderer.renderProgressBar(
+                        widthPx = 220,
+                        heightPx = 10,
+                        progress = snap.goalProgress,
+                        style = snap.style,
+                        isDark = snap.isDark,
+                        accentColor = snap.accentColor,
+                    )
+                    views.setImageViewBitmap(R.id.widget_goal_progress_bar, bar)
+
+                    val paceParts = listOf(snap.goalRemaining, snap.paceText).filter { it.isNotBlank() }
+                    val paceDisplay = if (paceParts.isNotEmpty()) {
+                        paceParts.joinToString(" • ")
+                    } else {
+                        snap.goalText
+                    }
+                    if (paceDisplay.isNotBlank()) {
+                        views.setViewVisibility(R.id.widget_goal_pace, View.VISIBLE)
+                        views.setTextViewText(R.id.widget_goal_pace, paceDisplay)
+                    } else {
+                        views.setViewVisibility(R.id.widget_goal_pace, View.GONE)
+                    }
                 }
             }
 

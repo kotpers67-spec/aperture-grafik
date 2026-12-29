@@ -16,11 +16,19 @@ import '../payouts/payout_editor.dart';
 import '../shifts/live_shift_timer_card.dart';
 import '../shifts/shift_editor.dart';
 import '../simulator/what_if_simulator_sheet.dart';
+import '../sync/aqsi_sync_sheet.dart';
 import '../workplaces/workplaces_sheet.dart';
 
 class HomePage extends ConsumerWidget {
   const HomePage({required this.data, super.key});
   final AppState data;
+
+  String _visibilityLabel(DataVisibilityMode mode, Strings strings) =>
+      switch (mode) {
+        DataVisibilityMode.combined => strings.dataVisibilityAll,
+        DataVisibilityMode.offlineOnly => strings.dataVisibilityOffline,
+        DataVisibilityMode.onlineOnly => strings.dataVisibilityOnline,
+      };
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -38,9 +46,14 @@ class HomePage extends ConsumerWidget {
       data,
       activeWorkplaceId,
     );
-    final scopedShifts = activeWorkplaceId == null
-        ? data.shifts
-        : data.shifts.where((s) => s.workplaceId == activeWorkplaceId).toList();
+    final scopedShifts = finance.visibleShifts(
+      data,
+      workplaceId: activeWorkplaceId,
+    );
+    final hasOnlineContext =
+        data.settings.onlineSyncEnabled ||
+        data.settings.aqsiOriginUrl != null ||
+        data.shifts.any((s) => s.origin == DataOrigin.online);
     final animateShifts =
         data.settings.shiftAnimationsEnabled &&
         !MediaQuery.of(context).disableAnimations;
@@ -91,11 +104,11 @@ class HomePage extends ConsumerWidget {
         modules.timerEnabled && data.settings.activeShiftTimer != null;
     final primaryGoal = modules.goalsEnabled && data.goals.isNotEmpty
         ? (activeWorkplaceId == null
-              ? data.goals.first
-              : (data.goals
-                        .where((g) => g.workplaceId == activeWorkplaceId)
-                        .firstOrNull ??
-                    data.goals.first))
+              ? (data.goals.where((g) => g.workplaceId == null).firstOrNull ??
+                    data.goals.first)
+              : data.goals
+                    .where((g) => g.workplaceId == activeWorkplaceId)
+                    .firstOrNull)
         : null;
     return PageScaffold(
       title: strings.home,
@@ -140,6 +153,23 @@ class HomePage extends ConsumerWidget {
               ),
             ),
           ],
+          if (hasOnlineContext) ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: ActionChip(
+                avatar: Icon(
+                  Icons.cloud_done_outlined,
+                  size: 16,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                label: Text(
+                  _visibilityLabel(data.settings.dataVisibilityMode, strings),
+                ),
+                onPressed: () => showAqsiSyncSheet(context, ref),
+              ),
+            ),
+          ],
           const SizedBox(height: 18),
           StaggeredEntrance(
             index: 2,
@@ -149,6 +179,19 @@ class HomePage extends ConsumerWidget {
                   : planned
                   ? (strings.isRu ? 'Рабочий день' : 'Work day')
                   : (strings.isRu ? 'Сегодня выходной' : 'Day off'),
+              badgeLabel: existing?.origin == DataOrigin.online
+                  ? (existing!.externalPlanned
+                        ? '${strings.dataOriginOnline} · ${strings.plannedShiftBadge}'
+                        : strings.dataOriginOnline)
+                  : (existing != null && hasOnlineContext
+                        ? strings.dataOriginOffline
+                        : null),
+              badgeIcon: existing?.origin == DataOrigin.online
+                  ? Icons.cloud_done_outlined
+                  : (existing != null ? Icons.smartphone_outlined : null),
+              onBadgeTap: hasOnlineContext
+                  ? () => showAqsiSyncSheet(context, ref)
+                  : null,
               subtitle: timerActive && !planned
                   ? (strings.isRu
                         ? 'Начата в ${DateFormat('HH:mm').format(data.settings.activeShiftTimer!.startedAt)}'
@@ -179,7 +222,8 @@ class HomePage extends ConsumerWidget {
               child: LiveShiftTimerCard(
                 data: data,
                 payment: activePayment,
-                onFinishTimer: (start, end, breakMins) async {
+                onFinishTimer: (start, end, breakMins, timerWorkplaceId) async {
+                  final resolvedWpId = timerWorkplaceId ?? activeWorkplaceId;
                   await showShiftEditor(
                     context,
                     data: data,
@@ -188,7 +232,8 @@ class HomePage extends ConsumerWidget {
                     initialStart: start,
                     initialEnd: end,
                     initialBreakMinutes: breakMins,
-                    onSaved: () => ref
+                    initialWorkplaceId: resolvedWpId,
+                    onSavedAsync: () => ref
                         .read(appControllerProvider.notifier)
                         .stopAndClearShiftTimer(),
                   );
@@ -285,10 +330,13 @@ class HomePage extends ConsumerWidget {
             ),
             child: completionDate != null
                 ? InlineShiftCompletionForm(
-                    key: ValueKey('fill-${completionDate.toIso8601String()}'),
+                    key: ValueKey(
+                      'fill-${completionDate.toIso8601String()}-${activeWorkplaceId ?? 'main'}',
+                    ),
                     data: data,
                     date: completionDate,
                     kind: ShiftKind.scheduled,
+                    workplaceId: activeWorkplaceId,
                   )
                 : todayShifts.isNotEmpty
                 ? Column(

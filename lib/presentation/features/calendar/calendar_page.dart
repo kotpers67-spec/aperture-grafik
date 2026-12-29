@@ -13,6 +13,7 @@ import '../../../shared/widgets/craft_surface.dart';
 import '../../shared/app_ui_helpers.dart';
 import '../shifts/shift_editor.dart';
 import '../simulator/what_if_simulator_sheet.dart';
+import '../sync/aqsi_sync_sheet.dart';
 import '../workplaces/workplaces_sheet.dart';
 import 'schedule_share_sheet.dart';
 
@@ -63,7 +64,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
           ),
           child: SafeArea(
             top: false,
-            child: Padding(
+            child: SingleChildScrollView(
               padding: EdgeInsets.all(StyleSpec.of(ctx).cardPadding),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -127,7 +128,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
         ),
         child: SafeArea(
           top: false,
-          child: Padding(
+          child: SingleChildScrollView(
             padding: EdgeInsets.all(StyleSpec.of(ctx).cardPadding),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -194,50 +195,81 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
           ),
       ],
     );
-    if (selectedKind == null) return;
+    if (selectedKind == null || !mounted) return;
     final now = DateTime.now();
     const scheduleService = ScheduleService();
     const finance = FinanceService();
-    final payment = finance.paymentForWorkplace(
-      data,
-      data.settings.featureModules.multiWorkplaceEnabled
-          ? data.settings.activeWorkplaceId
-          : null,
-    );
+    final activeWpId = data.settings.featureModules.multiWorkplaceEnabled
+        ? data.settings.activeWorkplaceId
+        : null;
+    final payment = finance.paymentForWorkplace(data, activeWpId);
     final batch = <Shift>[];
     for (final day in _selectedBulkDays) {
-      final start = scheduleService.startAt(activeSchedule, day);
-      final end = scheduleService.endAt(activeSchedule, day);
+      final existingDayShift = data.shifts.where((s) {
+        if (!sameDay(s.date, day)) return false;
+        if (activeWpId != null && s.workplaceId != activeWpId) return false;
+        return s.origin == DataOrigin.offline;
+      }).firstOrNull;
+      final start = existingDayShift?.actualStart ??
+          scheduleService.startAt(activeSchedule, day);
+      final end = existingDayShift?.actualEnd ??
+          scheduleService.endAt(activeSchedule, day);
+      final breakMins = existingDayShift?.breakMinutes ?? 0;
+      final shiftEnd = end.isBefore(start) ? end.add(const Duration(days: 1)) : end;
+      final netMins = shiftEnd.difference(start).inMinutes - breakMins;
       final hrs = selectedKind.isWorking
-          ? (end.difference(start).inMinutes / 60.0).clamp(0.0, 24.0)
+          ? (netMins < 0 ? 0.0 : netMins / 60.0).clamp(0.0, 24.0)
           : 0.0;
+      final revMinor = selectedKind.isWorking && payment.trackRevenue
+          ? (existingDayShift?.revenueMinor ?? 0)
+          : 0;
       final earn = finance.earnings(
-        revenueMinor: 0,
+        revenueMinor: revMinor,
         payment: payment,
         kind: selectedKind,
+        customRevenuePercent: existingDayShift?.customRevenuePercent,
+        customDailyRateMinor: existingDayShift?.customDailyRateMinor,
+        customHourlyRateMinor: existingDayShift?.customHourlyRateMinor,
         workedHours: hrs,
+        tipsMinor: existingDayShift?.tipsMinor ?? 0,
+        bonusMinor: existingDayShift?.bonusMinor ?? 0,
+        penaltyMinor: existingDayShift?.penaltyMinor ?? 0,
+        rateMultiplier: existingDayShift?.rateMultiplier,
+        isNightShift: existingDayShift?.isNightShift ?? false,
+        isHoliday: existingDayShift?.isHoliday ?? false,
       );
       batch.add(
         Shift(
-          id: 'bulk-${day.year}-${day.month}-${day.day}-${now.microsecondsSinceEpoch}',
-          date: day,
+          id: existingDayShift?.id ??
+              'bulk-${day.year}-${day.month}-${day.day}-${now.microsecondsSinceEpoch}',
+          date: DateTime(day.year, day.month, day.day),
           kind: selectedKind,
           actualStart: start,
-          actualEnd: end,
-          colleagueIds: const [],
-          revenueMinor: 0,
+          actualEnd: shiftEnd,
+          colleagueIds: existingDayShift?.colleagueIds ?? const [],
+          revenueMinor: revMinor,
           earningsMinor: earn,
-          comment: '',
-          workplaceId: data.settings.featureModules.multiWorkplaceEnabled
-              ? data.settings.activeWorkplaceId
-              : null,
-          createdAt: now,
+          comment: existingDayShift?.comment ?? '',
+          customRevenuePercent: existingDayShift?.customRevenuePercent,
+          customDailyRateMinor: existingDayShift?.customDailyRateMinor,
+          customHourlyRateMinor: existingDayShift?.customHourlyRateMinor,
+          workplaceId: existingDayShift?.workplaceId ?? activeWpId,
+          breakMinutes: breakMins,
+          tipsMinor: existingDayShift?.tipsMinor ?? 0,
+          bonusMinor: existingDayShift?.bonusMinor ?? 0,
+          penaltyMinor: existingDayShift?.penaltyMinor ?? 0,
+          rateMultiplier: existingDayShift?.rateMultiplier,
+          isNightShift: existingDayShift?.isNightShift ?? false,
+          isHoliday: existingDayShift?.isHoliday ?? false,
+          createdAt: existingDayShift?.createdAt ?? now,
           updatedAt: now,
+          origin: existingDayShift?.origin ?? DataOrigin.offline,
         ),
       );
     }
-    await ref.read(appControllerProvider.notifier).bulkSaveShifts(batch);
-    if (mounted) {
+    final saved = await ref.read(appControllerProvider.notifier).bulkSaveShifts(batch);
+    if (!mounted) return;
+    if (saved) {
       setState(() {
         _bulkMode = false;
         _selectedBulkDays.clear();
@@ -253,13 +285,19 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
     final activeWorkplaceId = modules.multiWorkplaceEnabled
         ? data.settings.activeWorkplaceId
         : null;
-    final activeSchedule = const FinanceService().scheduleForWorkplace(
+    const finance = FinanceService();
+    final activeSchedule = finance.scheduleForWorkplace(
       data,
       activeWorkplaceId,
     );
-    final scopedShifts = activeWorkplaceId == null
-        ? data.shifts
-        : data.shifts.where((s) => s.workplaceId == activeWorkplaceId).toList();
+    final scopedShifts = finance.visibleShifts(
+      data,
+      workplaceId: activeWorkplaceId,
+    );
+    final hasOnlineContext =
+        data.settings.onlineSyncEnabled ||
+        data.settings.aqsiOriginUrl != null ||
+        data.shifts.any((s) => s.origin == DataOrigin.online);
     final animateShifts =
         data.settings.shiftAnimationsEnabled &&
         !MediaQuery.of(context).disableAnimations;
@@ -329,15 +367,18 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                           )
                         : null,
                   ),
-                  child: Text(
-                    '${date.day}',
-                    style: TextStyle(
-                      color: isBulkSelected
-                          ? Theme.of(context).colorScheme.onPrimary
-                          : null,
-                      fontWeight: shift != null || today || isBulkSelected
-                          ? FontWeight.bold
-                          : FontWeight.normal,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      '${date.day}',
+                      style: TextStyle(
+                        color: isBulkSelected
+                            ? Theme.of(context).colorScheme.onPrimary
+                            : null,
+                        fontWeight: shift != null || today || isBulkSelected
+                            ? FontWeight.bold
+                            : FontWeight.normal,
+                      ),
                     ),
                   ),
                 ),
@@ -384,8 +425,44 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
               if (_searchQuery.trim().isNotEmpty) {
                 final q = _searchQuery.trim().toLowerCase();
                 final matchComment = item.comment.toLowerCase().contains(q);
-                final matchDay = '${item.date.day}'.contains(q);
-                if (!matchComment && !matchDay) return false;
+                final dayStr = '${item.date.day}';
+                final paddedDay = dayStr.padLeft(2, '0');
+                final matchDay = dayStr == q ||
+                    paddedDay == q ||
+                    dayStr.contains(q) ||
+                    paddedDay.contains(q);
+                final matchKind =
+                    strings.shiftKindName(item.kind).toLowerCase().contains(q);
+                final matchColleague = item.colleagueIds.any((cid) {
+                  final name = data.colleagues
+                          .where((c) => c.id == cid)
+                          .firstOrNull
+                          ?.name ??
+                      '';
+                  return name.toLowerCase().contains(q);
+                });
+                final matchWorkplace = item.workplaceId != null &&
+                    (data.workplaces
+                                .where((w) => w.id == item.workplaceId)
+                                .firstOrNull
+                                ?.name ??
+                            '')
+                        .toLowerCase()
+                        .contains(q);
+                final matchOrigin =
+                    (item.origin == DataOrigin.online
+                            ? strings.dataOriginOnline
+                            : strings.dataOriginOffline)
+                        .toLowerCase()
+                        .contains(q);
+                if (!matchComment &&
+                    !matchDay &&
+                    !matchKind &&
+                    !matchColleague &&
+                    !matchWorkplace &&
+                    !matchOrigin) {
+                  return false;
+                }
               }
               return true;
             })
@@ -445,6 +522,30 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
               ),
             ),
           ],
+          if (hasOnlineContext)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: ActionChip(
+                  avatar: Icon(
+                    Icons.cloud_done_outlined,
+                    size: 16,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  label: Text(
+                    switch (data.settings.dataVisibilityMode) {
+                      DataVisibilityMode.combined => strings.dataVisibilityAll,
+                      DataVisibilityMode.offlineOnly =>
+                        strings.dataVisibilityOffline,
+                      DataVisibilityMode.onlineOnly =>
+                        strings.dataVisibilityOnline,
+                    },
+                  ),
+                  onPressed: () => showAqsiSyncSheet(context, ref),
+                ),
+              ),
+            ),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -607,6 +708,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                           applyLabel: strings.isRu ? 'Применить' : 'Apply',
                           clearLabel: strings.bulkClearSelection,
                         );
+                    if (!mounted) return;
                     if (selected != null) {
                       setState(() => _filterKinds = selected);
                     }
@@ -642,6 +744,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
               child: HistoryRow(
                 shift: shift,
                 data: data,
+                showOriginBadge: hasOnlineContext,
                 onTap: () => showShiftEditor(
                   context,
                   data: data,

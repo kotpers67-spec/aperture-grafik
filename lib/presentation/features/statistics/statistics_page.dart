@@ -12,6 +12,8 @@ import '../../shared/app_ui_helpers.dart';
 import '../expenses/expenses_sheet.dart';
 import '../payouts/payout_editor.dart';
 import '../reports/reports_sheet.dart';
+import '../sync/aqsi_sync_sheet.dart';
+import '../workplaces/workplaces_sheet.dart';
 
 class StatisticsPage extends ConsumerStatefulWidget {
   const StatisticsPage({required this.data, super.key});
@@ -38,19 +40,20 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
       activeWorkplaceId,
     );
     final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
     final from = switch (range) {
-      0 => now.subtract(const Duration(days: 7)),
-      1 => DateTime(now.year, now.month, 1),
-      _ => DateTime(now.year, 1, 1),
+      0 => today.subtract(const Duration(days: 6)),
+      1 => DateTime(today.year, today.month, 1),
+      _ => DateTime(today.year, 1, 1),
     };
-    final shifts = data.shifts
-        .where(
-          (item) =>
-              (activeWorkplaceId == null ||
-                  item.workplaceId == activeWorkplaceId) &&
-              !item.date.isBefore(DateTime(from.year, from.month, from.day)),
-        )
-        .toList();
+    final visibleAll = finance.visibleShifts(
+      data,
+      workplaceId: activeWorkplaceId,
+    );
+    final shifts = visibleAll.where((item) {
+      final d = DateTime(item.date.year, item.date.month, item.date.day);
+      return !d.isBefore(from) && !d.isAfter(today);
+    }).toList();
     final workingShifts = shifts.where((s) => s.kind.isWorking).toList();
     final revenue = workingShifts.fold<int>(
       0,
@@ -60,26 +63,27 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
       0,
       (sum, item) => sum + item.earningsMinor,
     );
+    final hasOnlineContext =
+        data.settings.onlineSyncEnabled ||
+        data.settings.aqsiOriginUrl != null ||
+        data.shifts.any((s) => s.origin == DataOrigin.online);
     final activeSchedule = finance.scheduleForWorkplace(
       data,
       activeWorkplaceId,
     );
-    final monthStart = DateTime(now.year, now.month, 1);
-    final nextMonthStart = DateTime(now.year, now.month + 1, 1);
-    final prevMonthStart = DateTime(now.year, now.month - 1, 1);
-    final thisMonthShifts = data.shifts.where((s) {
-      if (activeWorkplaceId != null && s.workplaceId != activeWorkplaceId) {
-        return false;
-      }
-      return !s.date.isBefore(monthStart) && s.date.isBefore(nextMonthStart);
+    final monthStart = DateTime(today.year, today.month, 1);
+    final nextMonthStart = DateTime(today.year, today.month + 1, 1);
+    final prevMonthStart = DateTime(today.year, today.month - 1, 1);
+    final thisMonthShifts = visibleAll.where((s) {
+      final d = DateTime(s.date.year, s.date.month, s.date.day);
+      return !d.isBefore(monthStart) &&
+          d.isBefore(nextMonthStart) &&
+          !d.isAfter(today);
     }).toList();
-    final prevMonthEarnings = data.shifts
+    final prevMonthEarnings = visibleAll
         .where((s) {
-          if (activeWorkplaceId != null && s.workplaceId != activeWorkplaceId) {
-            return false;
-          }
-          return !s.date.isBefore(prevMonthStart) &&
-              s.date.isBefore(monthStart);
+          final d = DateTime(s.date.year, s.date.month, s.date.day);
+          return !d.isBefore(prevMonthStart) && d.isBefore(monthStart);
         })
         .fold<int>(0, (sum, s) => sum + s.earningsMinor);
     final thisMonthEarnings = thisMonthShifts.fold<int>(
@@ -97,11 +101,11 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
     const scheduleService = ScheduleService();
     var remainingScheduledShifts = 0;
     for (
-      var d = DateTime(now.year, now.month, now.day).add(const Duration(days: 1));
+      var d = DateTime(today.year, today.month, today.day + 1);
       d.isBefore(nextMonthStart);
-      d = d.add(const Duration(days: 1))
+      d = DateTime(d.year, d.month, d.day + 1)
     ) {
-      final hasShift = thisMonthShifts.any(
+      final hasShift = visibleAll.any(
         (s) =>
             s.date.year == d.year &&
             s.date.month == d.month &&
@@ -116,7 +120,10 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
     final prevDeltaPercent = prevMonthEarnings > 0
         ? ((thisMonthEarnings - prevMonthEarnings) / prevMonthEarnings * 100)
         : null;
-    final taxBreakdown = finance.calculateTax(earnings, activePayment);
+    final taxBreakdown = finance.calculateShiftEarningsTax(
+      earnings,
+      activePayment,
+    );
     // Суммарные отработанные часы за период (с учётом перерыва)
     final totalHours = workingShifts.fold<double>(
       0.0,
@@ -124,13 +131,11 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
     );
     final points = <int, int>{};
     for (final shift in shifts) {
+      final d = DateTime(shift.date.year, shift.date.month, shift.date.day);
       final int key = switch (range) {
-        0 =>
-          shift.date
-              .difference(DateTime(from.year, from.month, from.day))
-              .inDays,
-        1 => shift.date.day,
-        _ => shift.date.month,
+        0 => d.difference(from).inDays,
+        1 => d.day,
+        _ => d.month,
       };
       points.update(
         key,
@@ -140,11 +145,44 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
     }
     final entries = points.entries.toList()
       ..sort((a, b) => a.key.compareTo(b.key));
+    final mask = '•••• ${data.settings.currency.symbol}';
     return PageScaffold(
       title: strings.statistics,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
         children: [
+          if (modules.multiWorkplaceEnabled) ...[
+            WorkplaceSwitcherBar(
+              workplaces: data.workplaces,
+              activeWorkplaceId: data.settings.activeWorkplaceId,
+              onSelected: (id) => ref
+                  .read(appControllerProvider.notifier)
+                  .setActiveWorkplace(id),
+              onManage: () => showWorkplacesSheet(context, ref),
+              isRussian: strings.isRu,
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (hasOnlineContext) ...[
+            Align(
+              alignment: Alignment.centerLeft,
+              child: ActionChip(
+                avatar: Icon(
+                  Icons.cloud_done_outlined,
+                  size: 16,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                label: Text(switch (data.settings.dataVisibilityMode) {
+                  DataVisibilityMode.combined => strings.dataVisibilityAll,
+                  DataVisibilityMode.offlineOnly =>
+                    strings.dataVisibilityOffline,
+                  DataVisibilityMode.onlineOnly => strings.dataVisibilityOnline,
+                }),
+                onPressed: () => showAqsiSyncSheet(context, ref),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           SegmentedButton<int>(
             segments: [
               ButtonSegment(
@@ -183,6 +221,7 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                         value: money(data, revenue),
                         icon: Icons.point_of_sale_rounded,
                         hidden: data.settings.privacyHidden,
+                        currency: data.settings.currency,
                       ),
                     ),
                   SizedBox(
@@ -194,6 +233,7 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                       value: money(data, earnings),
                       icon: Icons.savings_outlined,
                       hidden: data.settings.privacyHidden,
+                      currency: data.settings.currency,
                     ),
                   ),
                   SizedBox(
@@ -244,6 +284,7 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                   value: money(data, monthForecastMinor),
                   emphasized: true,
                   hidden: data.settings.privacyHidden,
+                  mask: mask,
                 ),
                 const SizedBox(height: 6),
                 SummaryLine(
@@ -252,6 +293,7 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                       ? money(data, prevMonthEarnings)
                       : '${money(data, prevMonthEarnings)} (${prevDeltaPercent >= 0 ? '+' : ''}${prevDeltaPercent.toStringAsFixed(0)}%)',
                   hidden: data.settings.privacyHidden,
+                  mask: mask,
                 ),
               ],
             ),
@@ -284,12 +326,14 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                       label: strings.grossAmount,
                       value: money(data, taxBreakdown.grossMinor),
                       hidden: data.settings.privacyHidden,
+                      mask: mask,
                     ),
                     const SizedBox(height: 6),
                     SummaryLine(
                       label: strings.taxAmount,
                       value: money(data, taxBreakdown.taxMinor),
                       hidden: data.settings.privacyHidden,
+                      mask: mask,
                     ),
                     const Divider(height: 18),
                     SummaryLine(
@@ -297,6 +341,7 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                       value: money(data, taxBreakdown.netMinor),
                       emphasized: true,
                       hidden: data.settings.privacyHidden,
+                      mask: mask,
                     ),
                   ],
                 ),
@@ -322,7 +367,8 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                           e.workplaceId != activeWorkplaceId) {
                         return false;
                       }
-                      return !e.date.isBefore(fromDay);
+                      final d = DateTime(e.date.year, e.date.month, e.date.day);
+                      return !d.isBefore(fromDay) && !d.isAfter(today);
                     })
                     .fold<int>(0, (sum, e) => sum + e.amountMinor);
                 final netAfterExpenses =
@@ -365,6 +411,7 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                             : 'Period expenses',
                         value: money(data, periodExpenses),
                         hidden: data.settings.privacyHidden,
+                        mask: mask,
                       ),
                       const SizedBox(height: 6),
                       SummaryLine(
@@ -374,6 +421,7 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                         value: money(data, netAfterExpenses),
                         emphasized: true,
                         hidden: data.settings.privacyHidden,
+                        mask: mask,
                       ),
                     ],
                   ),
@@ -491,6 +539,29 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
                       )
                     : BarChart(
                         BarChartData(
+                          barTouchData: BarTouchData(
+                            enabled: !data.settings.privacyHidden,
+                            touchTooltipData: BarTouchTooltipData(
+                              getTooltipItem:
+                                  (group, groupIndex, rod, rodIndex) {
+                                    if (data.settings.privacyHidden) {
+                                      return null;
+                                    }
+                                    return BarTooltipItem(
+                                      money(
+                                        data,
+                                        (rod.toY * 100).round(),
+                                      ),
+                                      TextStyle(
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.onInverseSurface,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    );
+                                  },
+                            ),
+                          ),
                           borderData: FlBorderData(show: false),
                           gridData: const FlGridData(show: false),
                           titlesData: const FlTitlesData(show: false),
@@ -518,15 +589,19 @@ class _StatisticsPageState extends ConsumerState<StatisticsPage> {
           InfoCard(
             icon: Icons.event_available_outlined,
             title: strings.isRu
-                ? '${shifts.length} смен'
-                : '${shifts.length} shifts',
-            text: shifts.isEmpty
+                ? '${workingShifts.length} рабочих смен'
+                : '${workingShifts.length} working shifts',
+            text: workingShifts.isEmpty
                 ? (strings.isRu
                       ? 'Добавьте первую завершённую смену.'
                       : 'Add your first completed shift.')
-                : (strings.isRu
-                      ? 'Средний заработок: ${money(data, earnings ~/ shifts.length)}'
-                      : 'Average earnings: ${money(data, earnings ~/ shifts.length)}'),
+                : (data.settings.privacyHidden
+                      ? (strings.isRu
+                            ? 'Средний заработок: $mask'
+                            : 'Average earnings: $mask')
+                      : (strings.isRu
+                            ? 'Средний заработок: ${money(data, earnings ~/ workingShifts.length)}'
+                            : 'Average earnings: ${money(data, earnings ~/ workingShifts.length)}')),
           ),
           const SizedBox(height: 20),
           PayoutsSection(

@@ -126,6 +126,34 @@ enum WidgetStyleSync {
 
 enum RecurringExpenseFrequency { perShift, monthly }
 
+enum DataOrigin { offline, online }
+
+enum DataVisibilityMode { combined, offlineOnly, onlineOnly }
+
+double _clampFinite(double value, double min, double max, [double? fallback]) {
+  if (!value.isFinite) return fallback ?? min;
+  return value.clamp(min, max).toDouble();
+}
+
+double _nonNegativeFinite(double value, [double fallback = 0.0]) {
+  if (!value.isFinite) return fallback;
+  return value < 0 ? 0.0 : value;
+}
+
+DateTime _parseDateTimeSafe(Object? raw, [DateTime? fallback]) {
+  if (raw is String && raw.isNotEmpty) {
+    final parsed = DateTime.tryParse(raw);
+    if (parsed != null) return parsed;
+  }
+  return fallback ?? DateTime.now();
+}
+
+int _intFromJson(Object? raw, [int fallback = 0]) {
+  if (raw is num && raw.isFinite) return raw.toInt();
+  if (raw is String) return int.tryParse(raw.trim()) ?? fallback;
+  return fallback;
+}
+
 class RevenueTier {
   const RevenueTier({required this.minRevenueMinor, required this.percent});
 
@@ -137,7 +165,7 @@ class RevenueTier {
       0,
       1 << 60,
     ),
-    percent: (percent ?? this.percent).clamp(0.0, 100.0).toDouble(),
+    percent: _clampFinite(percent ?? this.percent, 0.0, 100.0),
   );
 
   Map<String, dynamic> toJson() => {
@@ -146,13 +174,11 @@ class RevenueTier {
   };
 
   factory RevenueTier.fromJson(Map<String, dynamic> json) => RevenueTier(
-    minRevenueMinor: ((json['minRevenueMinor'] as num?)?.toInt() ?? 0).clamp(
+    minRevenueMinor: _intFromJson(json['minRevenueMinor']).clamp(
       0,
       1 << 60,
     ),
-    percent: ((json['percent'] as num?)?.toDouble() ?? 0)
-        .clamp(0.0, 100.0)
-        .toDouble(),
+    percent: _clampFinite((json['percent'] as num?)?.toDouble() ?? 0, 0.0, 100.0),
   );
 
   static List<RevenueTier> sortTiers(Iterable<RevenueTier> tiers) {
@@ -472,6 +498,15 @@ class AppSettings {
     this.widgetStyleSync = WidgetStyleSync.followApp,
     this.widgetDarkModeFollowApp = true,
     this.activeShiftTimer,
+    this.onlineSyncEnabled = false,
+    this.aqsiOriginUrl,
+    this.aqsiStaffName,
+    this.aqsiStaffRole,
+    this.aqsiWorkplaceId,
+    this.aqsiLastSyncAt,
+    this.aqsiLastSyncStale = false,
+    this.aqsiDemoMode = false,
+    this.dataVisibilityMode = DataVisibilityMode.combined,
   });
 
   final AppLanguage language;
@@ -494,6 +529,15 @@ class AppSettings {
   final WidgetStyleSync widgetStyleSync;
   final bool widgetDarkModeFollowApp;
   final ActiveShiftTimer? activeShiftTimer;
+  final bool onlineSyncEnabled;
+  final String? aqsiOriginUrl;
+  final String? aqsiStaffName;
+  final String? aqsiStaffRole;
+  final String? aqsiWorkplaceId;
+  final DateTime? aqsiLastSyncAt;
+  final bool aqsiLastSyncStale;
+  final bool aqsiDemoMode;
+  final DataVisibilityMode dataVisibilityMode;
 
   AppSettings copyWith({
     AppLanguage? language,
@@ -518,6 +562,20 @@ class AppSettings {
     bool? widgetDarkModeFollowApp,
     ActiveShiftTimer? activeShiftTimer,
     bool clearActiveShiftTimer = false,
+    bool? onlineSyncEnabled,
+    String? aqsiOriginUrl,
+    bool clearAqsiOriginUrl = false,
+    String? aqsiStaffName,
+    bool clearAqsiStaffName = false,
+    String? aqsiStaffRole,
+    bool clearAqsiStaffRole = false,
+    String? aqsiWorkplaceId,
+    bool clearAqsiWorkplaceId = false,
+    DateTime? aqsiLastSyncAt,
+    bool clearAqsiLastSyncAt = false,
+    bool? aqsiLastSyncStale,
+    bool? aqsiDemoMode,
+    DataVisibilityMode? dataVisibilityMode,
   }) => AppSettings(
     language: language ?? this.language,
     currency: currency ?? this.currency,
@@ -546,6 +604,25 @@ class AppSettings {
     activeShiftTimer: clearActiveShiftTimer
         ? null
         : activeShiftTimer ?? this.activeShiftTimer,
+    onlineSyncEnabled: onlineSyncEnabled ?? this.onlineSyncEnabled,
+    aqsiOriginUrl: clearAqsiOriginUrl
+        ? null
+        : aqsiOriginUrl ?? this.aqsiOriginUrl,
+    aqsiStaffName: clearAqsiStaffName
+        ? null
+        : aqsiStaffName ?? this.aqsiStaffName,
+    aqsiStaffRole: clearAqsiStaffRole
+        ? null
+        : aqsiStaffRole ?? this.aqsiStaffRole,
+    aqsiWorkplaceId: clearAqsiWorkplaceId
+        ? null
+        : aqsiWorkplaceId ?? this.aqsiWorkplaceId,
+    aqsiLastSyncAt: clearAqsiLastSyncAt
+        ? null
+        : aqsiLastSyncAt ?? this.aqsiLastSyncAt,
+    aqsiLastSyncStale: aqsiLastSyncStale ?? this.aqsiLastSyncStale,
+    aqsiDemoMode: aqsiDemoMode ?? this.aqsiDemoMode,
+    dataVisibilityMode: dataVisibilityMode ?? this.dataVisibilityMode,
   );
 
   Map<String, dynamic> toJson() => {
@@ -570,9 +647,40 @@ class AppSettings {
     'widgetDarkModeFollowApp': widgetDarkModeFollowApp,
     if (activeShiftTimer != null)
       'activeShiftTimer': activeShiftTimer!.toJson(),
+    'onlineSyncEnabled': onlineSyncEnabled,
+    if (aqsiOriginUrl != null) 'aqsiOriginUrl': aqsiOriginUrl,
+    if (aqsiStaffName != null) 'aqsiStaffName': aqsiStaffName,
+    if (aqsiStaffRole != null) 'aqsiStaffRole': aqsiStaffRole,
+    if (aqsiWorkplaceId != null) 'aqsiWorkplaceId': aqsiWorkplaceId,
+    if (aqsiLastSyncAt != null)
+      'aqsiLastSyncAt': aqsiLastSyncAt!.toIso8601String(),
+    'aqsiLastSyncStale': aqsiLastSyncStale,
+    'aqsiDemoMode': aqsiDemoMode,
+    'dataVisibilityMode': dataVisibilityMode.name,
   };
 
+  static String? _sanitizeOriginUrl(Object? raw) {
+    if (raw is! String) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null ||
+        uri.scheme.toLowerCase() != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return null;
+    }
+    return uri.origin;
+  }
+
   factory AppSettings.fromJson(Map<String, dynamic> json) {
+    final rawLastSync = json['aqsiLastSyncAt'];
+    final parsedLastSync = rawLastSync is String && rawLastSync.isNotEmpty
+        ? DateTime.tryParse(rawLastSync)
+        : null;
+    final rawStaffName = json['aqsiStaffName']?.toString().trim();
+    final rawStaffRole = json['aqsiStaffRole']?.toString().trim();
+    final rawAqsiWp = json['aqsiWorkplaceId']?.toString().trim();
     return AppSettings(
       language: AppLanguage.values.byNameOr(
         json['language'] as String?,
@@ -622,6 +730,21 @@ class AppSettings {
               Map<String, dynamic>.from(json['activeShiftTimer'] as Map),
             )
           : null,
+      onlineSyncEnabled: json['onlineSyncEnabled'] as bool? ?? false,
+      aqsiOriginUrl: _sanitizeOriginUrl(json['aqsiOriginUrl']),
+      aqsiStaffName:
+          (rawStaffName != null && rawStaffName.isNotEmpty) ? rawStaffName : null,
+      aqsiStaffRole:
+          (rawStaffRole != null && rawStaffRole.isNotEmpty) ? rawStaffRole : null,
+      aqsiWorkplaceId:
+          (rawAqsiWp != null && rawAqsiWp.isNotEmpty) ? rawAqsiWp : null,
+      aqsiLastSyncAt: parsedLastSync,
+      aqsiLastSyncStale: json['aqsiLastSyncStale'] as bool? ?? false,
+      aqsiDemoMode: json['aqsiDemoMode'] as bool? ?? false,
+      dataVisibilityMode: DataVisibilityMode.values.byNameOr(
+        json['dataVisibilityMode'] as String?,
+        DataVisibilityMode.combined,
+      ),
     );
   }
 }
@@ -656,7 +779,7 @@ class Schedule {
   }) => Schedule(
     type: type ?? this.type,
     anchorDate: anchorDate ?? this.anchorDate,
-    weekdays: weekdays ?? this.weekdays,
+    weekdays: weekdays != null ? Set<int>.unmodifiable(weekdays) : this.weekdays,
     start: start ?? this.start,
     end: end ?? this.end,
     customWorkDays: (customWorkDays ?? this.customWorkDays).clamp(1, 365),
@@ -678,12 +801,12 @@ class Schedule {
       json['type'] as String?,
       ScheduleType.twoTwo,
     ),
-    anchorDate:
-        DateTime.tryParse(json['anchorDate'] as String? ?? '') ??
-        DateTime.now(),
-    weekdays: ((json['weekdays'] as List<dynamic>?) ?? const <dynamic>[])
-        .map((value) => (value as num).toInt())
-        .toSet(),
+    anchorDate: _parseDateTimeSafe(json['anchorDate']),
+    weekdays: Set<int>.unmodifiable(
+      ((json['weekdays'] as List<dynamic>?) ?? const <dynamic>[])
+          .map((value) => _intFromJson(value, -1))
+          .where((day) => day >= DateTime.monday && day <= DateTime.sunday),
+    ),
     start: WorkTime.fromJson(
       Map<String, dynamic>.from(json['start'] as Map? ?? const {}),
     ),
@@ -762,7 +885,7 @@ class PaymentSettings {
       case TaxMode.selfEmployed6:
         return 6;
       case TaxMode.custom:
-        return taxPercent.clamp(0, 60).toDouble();
+        return _clampFinite(taxPercent, 0, 60);
     }
   }
 
@@ -792,7 +915,7 @@ class PaymentSettings {
     bool? shiftWeekendPayout,
   }) => PaymentSettings(
     dailyRateMinor: dailyRateMinor ?? this.dailyRateMinor,
-    revenuePercent: revenuePercent ?? this.revenuePercent,
+    revenuePercent: _nonNegativeFinite(revenuePercent ?? this.revenuePercent),
     advanceDay: (advanceDay ?? this.advanceDay).clamp(1, 31),
     salaryDay: (salaryDay ?? this.salaryDay).clamp(1, 31),
     advancePercent: (advancePercent ?? this.advancePercent).clamp(0, 100),
@@ -802,27 +925,35 @@ class PaymentSettings {
     hourlyRateMinor: hourlyRateMinor ?? this.hourlyRateMinor,
     salaryMode: salaryMode ?? this.salaryMode,
     taxMode: taxMode ?? this.taxMode,
-    taxPercent: (taxPercent ?? this.taxPercent).clamp(0, 60).toDouble(),
+    taxPercent: _clampFinite(taxPercent ?? this.taxPercent, 0, 60),
     pricesAreNet: pricesAreNet ?? this.pricesAreNet,
     overtimeThresholdHours: clearOvertimeThresholdHours
         ? null
         : _clampOvertimeThreshold(
             overtimeThresholdHours ?? this.overtimeThresholdHours,
           ),
-    overtimeMultiplier: (overtimeMultiplier ?? this.overtimeMultiplier)
-        .clamp(1.0, 5.0)
-        .toDouble(),
-    holidayMultiplier: (holidayMultiplier ?? this.holidayMultiplier)
-        .clamp(1.0, 5.0)
-        .toDouble(),
-    nightBonusPercent: (nightBonusPercent ?? this.nightBonusPercent)
-        .clamp(0.0, 200.0)
-        .toDouble(),
+    overtimeMultiplier: _clampFinite(
+      overtimeMultiplier ?? this.overtimeMultiplier,
+      1.0,
+      5.0,
+      1.5,
+    ),
+    holidayMultiplier: _clampFinite(
+      holidayMultiplier ?? this.holidayMultiplier,
+      1.0,
+      5.0,
+      2.0,
+    ),
+    nightBonusPercent: _clampFinite(
+      nightBonusPercent ?? this.nightBonusPercent,
+      0.0,
+      200.0,
+    ),
     customFormula: clearCustomFormula
         ? null
         : customFormula ?? this.customFormula,
     revenueTiers: revenueTiers != null
-        ? RevenueTier.sortTiers(revenueTiers)
+        ? List<RevenueTier>.unmodifiable(RevenueTier.sortTiers(revenueTiers))
         : this.revenueTiers,
     payoutCycle: payoutCycle ?? this.payoutCycle,
     shiftWeekendPayout: shiftWeekendPayout ?? this.shiftWeekendPayout,
@@ -856,54 +987,60 @@ class PaymentSettings {
 
   factory PaymentSettings.fromJson(Map<String, dynamic> json) =>
       PaymentSettings(
-        dailyRateMinor: (json['dailyRateMinor'] as num?)?.toInt() ?? 300000,
-        revenuePercent: (json['revenuePercent'] as num?)?.toDouble() ?? 5,
-        advanceDay: ((json['advanceDay'] as num?)?.toInt() ?? 30).clamp(1, 31),
-        salaryDay: ((json['salaryDay'] as num?)?.toInt() ?? 15).clamp(1, 31),
-        advancePercent: ((json['advancePercent'] as num?)?.toInt() ?? 30).clamp(
-          0,
-          100,
+        dailyRateMinor: _intFromJson(json['dailyRateMinor'], 300000),
+        revenuePercent: _nonNegativeFinite(
+          (json['revenuePercent'] as num?)?.toDouble() ?? 5,
+          5,
         ),
+        advanceDay: _intFromJson(json['advanceDay'], 30).clamp(1, 31),
+        salaryDay: _intFromJson(json['salaryDay'], 15).clamp(1, 31),
+        advancePercent: _intFromJson(json['advancePercent'], 30).clamp(0, 100),
         trackRevenue: json['trackRevenue'] as bool? ?? true,
         advanceMode: AdvanceCalculationMode.values.byNameOr(
           json['advanceMode'] as String?,
           AdvanceCalculationMode.percent,
         ),
-        fixedAdvanceMinor: (json['fixedAdvanceMinor'] as num?)?.toInt() ?? 0,
-        hourlyRateMinor: (json['hourlyRateMinor'] as num?)?.toInt() ?? 0,
+        fixedAdvanceMinor: _intFromJson(json['fixedAdvanceMinor']),
+        hourlyRateMinor: _intFromJson(json['hourlyRateMinor']),
         salaryMode: json['salaryMode'] != null
             ? SalaryCalculationMode.values.byNameOr(
                 json['salaryMode'] as String?,
                 SalaryCalculationMode.daily,
               )
-            : ((json['advanceMode'] == 'hourly' ||
-                    ((json['hourlyRateMinor'] as num?)?.toInt() ?? 0) > 0 &&
-                        ((json['dailyRateMinor'] as num?)?.toInt() ?? 0) == 0)
-                ? SalaryCalculationMode.hourly
-                : SalaryCalculationMode.daily),
+            : (_intFromJson(json['hourlyRateMinor']) > 0 &&
+                      _intFromJson(json['dailyRateMinor'], 300000) == 0
+                  ? SalaryCalculationMode.hourly
+                  : SalaryCalculationMode.daily),
         taxMode: TaxMode.values.byNameOr(
           json['taxMode'] as String?,
           TaxMode.none,
         ),
-        taxPercent: ((json['taxPercent'] as num?)?.toDouble() ?? 0)
-            .clamp(0, 60)
-            .toDouble(),
+        taxPercent: _clampFinite(
+          (json['taxPercent'] as num?)?.toDouble() ?? 0,
+          0,
+          60,
+        ),
         pricesAreNet: json['pricesAreNet'] as bool? ?? true,
         overtimeThresholdHours: _clampOvertimeThreshold(
           (json['overtimeThresholdHours'] as num?)?.toDouble(),
         ),
-        overtimeMultiplier:
-            ((json['overtimeMultiplier'] as num?)?.toDouble() ?? 1.5)
-                .clamp(1.0, 5.0)
-                .toDouble(),
-        holidayMultiplier:
-            ((json['holidayMultiplier'] as num?)?.toDouble() ?? 2.0)
-                .clamp(1.0, 5.0)
-                .toDouble(),
-        nightBonusPercent:
-            ((json['nightBonusPercent'] as num?)?.toDouble() ?? 0)
-                .clamp(0.0, 200.0)
-                .toDouble(),
+        overtimeMultiplier: _clampFinite(
+          (json['overtimeMultiplier'] as num?)?.toDouble() ?? 1.5,
+          1.0,
+          5.0,
+          1.5,
+        ),
+        holidayMultiplier: _clampFinite(
+          (json['holidayMultiplier'] as num?)?.toDouble() ?? 2.0,
+          1.0,
+          5.0,
+          2.0,
+        ),
+        nightBonusPercent: _clampFinite(
+          (json['nightBonusPercent'] as num?)?.toDouble() ?? 0,
+          0.0,
+          200.0,
+        ),
         customFormula: json['customFormula'] as String?,
         revenueTiers: RevenueTier.sortTiers(
           (json['revenueTiers'] as List<dynamic>? ?? const [])
@@ -953,13 +1090,16 @@ class Colleague {
     'updatedAt': updatedAt.toIso8601String(),
   };
 
-  factory Colleague.fromJson(Map<String, dynamic> json) => Colleague(
-    id: json['id'] as String,
-    name: json['name'] as String,
-    colorValue: (json['colorValue'] as num?)?.toInt() ?? 0xFF2F80ED,
-    createdAt: DateTime.parse(json['createdAt'] as String),
-    updatedAt: DateTime.parse(json['updatedAt'] as String),
-  );
+  factory Colleague.fromJson(Map<String, dynamic> json) {
+    final now = DateTime.now();
+    return Colleague(
+      id: json['id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      colorValue: _intFromJson(json['colorValue'], 0xFF2F80ED),
+      createdAt: _parseDateTimeSafe(json['createdAt'], now),
+      updatedAt: _parseDateTimeSafe(json['updatedAt'], now),
+    );
+  }
 }
 
 class Shift {
@@ -988,6 +1128,11 @@ class Shift {
     this.rateMultiplier,
     this.isNightShift = false,
     this.isHoliday = false,
+    this.origin = DataOrigin.offline,
+    this.externalId,
+    this.externalPlanned = false,
+    this.externalTrips,
+    this.externalPartial = false,
   });
 
   final String id;
@@ -1016,9 +1161,17 @@ class Shift {
   final double? rateMultiplier;
   final bool isNightShift;
   final bool isHoliday;
+  final DataOrigin origin;
+  final String? externalId;
+  final bool externalPlanned;
+  final int? externalTrips;
+  final bool externalPartial;
 
   double get durationHours {
-    final rawMinutes = actualEnd.difference(actualStart).inMinutes;
+    var rawMinutes = actualEnd.difference(actualStart).inMinutes;
+    if (rawMinutes < 0) {
+      rawMinutes += Duration.minutesPerDay;
+    }
     final netMinutes = rawMinutes - (breakMinutes > 0 ? breakMinutes : 0);
     return netMinutes < 0 ? 0.0 : netMinutes / 60.0;
   }
@@ -1053,13 +1206,22 @@ class Shift {
     bool clearRateMultiplier = false,
     bool? isNightShift,
     bool? isHoliday,
+    DataOrigin? origin,
+    String? externalId,
+    bool clearExternalId = false,
+    bool? externalPlanned,
+    int? externalTrips,
+    bool clearExternalTrips = false,
+    bool? externalPartial,
   }) => Shift(
     id: id,
     date: date ?? this.date,
     kind: kind ?? this.kind,
     actualStart: actualStart ?? this.actualStart,
     actualEnd: actualEnd ?? this.actualEnd,
-    colleagueIds: colleagueIds ?? this.colleagueIds,
+    colleagueIds: colleagueIds != null
+        ? List<String>.unmodifiable(colleagueIds)
+        : this.colleagueIds,
     revenueMinor: revenueMinor ?? this.revenueMinor,
     earningsMinor: earningsMinor ?? this.earningsMinor,
     comment: comment ?? this.comment,
@@ -1090,6 +1252,15 @@ class Shift {
         : rateMultiplier ?? this.rateMultiplier,
     isNightShift: isNightShift ?? this.isNightShift,
     isHoliday: isHoliday ?? this.isHoliday,
+    origin: origin ?? this.origin,
+    externalId: clearExternalId ? null : externalId ?? this.externalId,
+    externalPlanned: externalPlanned ?? this.externalPlanned,
+    externalTrips: clearExternalTrips
+        ? null
+        : (externalTrips != null
+              ? (externalTrips < 0 ? 0 : externalTrips)
+              : this.externalTrips),
+    externalPartial: externalPartial ?? this.externalPartial,
   );
 
   Map<String, dynamic> toJson() => {
@@ -1121,40 +1292,73 @@ class Shift {
     if (rateMultiplier != null) 'rateMultiplier': rateMultiplier,
     if (isNightShift) 'isNightShift': isNightShift,
     if (isHoliday) 'isHoliday': isHoliday,
+    if (origin != DataOrigin.offline) 'origin': origin.name,
+    if (externalId != null) 'externalId': externalId,
+    if (externalPlanned) 'externalPlanned': externalPlanned,
+    if (externalTrips != null) 'externalTrips': externalTrips,
+    if (externalPartial) 'externalPartial': externalPartial,
   };
 
-  factory Shift.fromJson(Map<String, dynamic> json) => Shift(
-    id: json['id'] as String,
-    date: DateTime.parse(json['date'] as String),
-    kind: ShiftKind.values.byNameOr(
-      json['kind'] as String?,
-      ShiftKind.scheduled,
-    ),
-    actualStart: DateTime.parse(json['actualStart'] as String),
-    actualEnd: DateTime.parse(json['actualEnd'] as String),
-    colleagueIds: List<String>.from(
-      json['colleagueIds'] as List<dynamic>? ?? const [],
-    ),
-    revenueMinor: (json['revenueMinor'] as num?)?.toInt() ?? 0,
-    earningsMinor: (json['earningsMinor'] as num?)?.toInt() ?? 0,
-    comment: json['comment'] as String? ?? '',
-    createdAt: DateTime.parse(json['createdAt'] as String),
-    updatedAt: DateTime.parse(json['updatedAt'] as String),
-    customRevenuePercent: (json['customRevenuePercent'] as num?)?.toDouble(),
-    customDailyRateMinor: (json['customDailyRateMinor'] as num?)?.toInt(),
-    customHourlyRateMinor: (json['customHourlyRateMinor'] as num?)?.toInt(),
-    manualEarningsMinor: (json['manualEarningsMinor'] as num?)?.toInt(),
-    adaptiveEarningsOriginalMinor:
-        (json['adaptiveEarningsOriginalMinor'] as num?)?.toInt(),
-    workplaceId: json['workplaceId'] as String?,
-    breakMinutes: ((json['breakMinutes'] as num?)?.toInt() ?? 0).clamp(0, 720),
-    tipsMinor: (json['tipsMinor'] as num?)?.toInt() ?? 0,
-    bonusMinor: (json['bonusMinor'] as num?)?.toInt() ?? 0,
-    penaltyMinor: (json['penaltyMinor'] as num?)?.toInt() ?? 0,
-    rateMultiplier: (json['rateMultiplier'] as num?)?.toDouble(),
-    isNightShift: json['isNightShift'] as bool? ?? false,
-    isHoliday: json['isHoliday'] as bool? ?? false,
-  );
+  factory Shift.fromJson(Map<String, dynamic> json) {
+    final now = DateTime.now();
+    final date = _parseDateTimeSafe(json['date'], now);
+    final rawCustomRev = (json['customRevenuePercent'] as num?)?.toDouble();
+    final rawMult = (json['rateMultiplier'] as num?)?.toDouble();
+    final rawExternalId = json['externalId']?.toString().trim();
+    final rawTrips = json['externalTrips'];
+    final parsedTrips = rawTrips == null ? null : _intFromJson(rawTrips, -1);
+    return Shift(
+      id: json['id']?.toString() ?? '',
+      date: date,
+      kind: ShiftKind.values.byNameOr(
+        json['kind'] as String?,
+        ShiftKind.scheduled,
+      ),
+      actualStart: _parseDateTimeSafe(json['actualStart'], date),
+      actualEnd: _parseDateTimeSafe(json['actualEnd'], date),
+      colleagueIds: List<String>.unmodifiable(
+        (json['colleagueIds'] as List<dynamic>? ?? const [])
+            .where((item) => item != null)
+            .map((item) => item.toString()),
+      ),
+      revenueMinor: _intFromJson(json['revenueMinor']),
+      earningsMinor: _intFromJson(json['earningsMinor']),
+      comment: json['comment']?.toString() ?? '',
+      createdAt: _parseDateTimeSafe(json['createdAt'], now),
+      updatedAt: _parseDateTimeSafe(json['updatedAt'], now),
+      customRevenuePercent:
+          rawCustomRev != null && rawCustomRev.isFinite && rawCustomRev >= 0
+          ? rawCustomRev
+          : null,
+      customDailyRateMinor: (json['customDailyRateMinor'] as num?)?.toInt(),
+      customHourlyRateMinor: (json['customHourlyRateMinor'] as num?)?.toInt(),
+      manualEarningsMinor: (json['manualEarningsMinor'] as num?)?.toInt(),
+      adaptiveEarningsOriginalMinor:
+          (json['adaptiveEarningsOriginalMinor'] as num?)?.toInt(),
+      workplaceId: json['workplaceId'] as String?,
+      breakMinutes: _intFromJson(json['breakMinutes']).clamp(0, 720),
+      tipsMinor: _intFromJson(json['tipsMinor']),
+      bonusMinor: _intFromJson(json['bonusMinor']),
+      penaltyMinor: _intFromJson(json['penaltyMinor']),
+      rateMultiplier: rawMult != null && rawMult.isFinite && rawMult > 0
+          ? rawMult
+          : null,
+      isNightShift: json['isNightShift'] as bool? ?? false,
+      isHoliday: json['isHoliday'] as bool? ?? false,
+      origin: DataOrigin.values.byNameOr(
+        json['origin'] as String?,
+        DataOrigin.offline,
+      ),
+      externalId: (rawExternalId != null && rawExternalId.isNotEmpty)
+          ? rawExternalId
+          : null,
+      externalPlanned: json['externalPlanned'] as bool? ?? false,
+      externalTrips: parsedTrips != null && parsedTrips >= 0
+          ? parsedTrips
+          : null,
+      externalPartial: json['externalPartial'] as bool? ?? false,
+    );
+  }
 }
 
 class Payout {
@@ -1195,6 +1399,7 @@ class Payout {
     String? periodMonthIso,
     bool clearPeriodMonthIso = false,
     bool? isNet,
+    bool clearIsNet = false,
     String? attachmentNote,
     bool clearAttachmentNote = false,
   }) => Payout(
@@ -1209,7 +1414,7 @@ class Payout {
     periodMonthIso: clearPeriodMonthIso
         ? null
         : periodMonthIso ?? this.periodMonthIso,
-    isNet: isNet ?? this.isNet,
+    isNet: clearIsNet ? null : isNet ?? this.isNet,
     attachmentNote: clearAttachmentNote
         ? null
         : attachmentNote ?? this.attachmentNote,
@@ -1229,22 +1434,25 @@ class Payout {
     if (attachmentNote != null) 'attachmentNote': attachmentNote,
   };
 
-  factory Payout.fromJson(Map<String, dynamic> json) => Payout(
-    id: json['id'] as String,
-    date: DateTime.parse(json['date'] as String),
-    kind: PayoutKind.values.byNameOr(
-      json['kind'] as String?,
-      PayoutKind.advance,
-    ),
-    amountMinor: (json['amountMinor'] as num?)?.toInt() ?? 0,
-    comment: json['comment'] as String? ?? '',
-    createdAt: DateTime.parse(json['createdAt'] as String),
-    updatedAt: DateTime.parse(json['updatedAt'] as String),
-    workplaceId: json['workplaceId'] as String?,
-    periodMonthIso: json['periodMonthIso'] as String?,
-    isNet: json['isNet'] as bool?,
-    attachmentNote: json['attachmentNote'] as String?,
-  );
+  factory Payout.fromJson(Map<String, dynamic> json) {
+    final now = DateTime.now();
+    return Payout(
+      id: json['id']?.toString() ?? '',
+      date: _parseDateTimeSafe(json['date'], now),
+      kind: PayoutKind.values.byNameOr(
+        json['kind'] as String?,
+        PayoutKind.advance,
+      ),
+      amountMinor: _intFromJson(json['amountMinor']),
+      comment: json['comment']?.toString() ?? '',
+      createdAt: _parseDateTimeSafe(json['createdAt'], now),
+      updatedAt: _parseDateTimeSafe(json['updatedAt'], now),
+      workplaceId: json['workplaceId'] as String?,
+      periodMonthIso: json['periodMonthIso'] as String?,
+      isNet: json['isNet'] as bool?,
+      attachmentNote: json['attachmentNote'] as String?,
+    );
+  }
 }
 
 class Workplace {
@@ -1289,9 +1497,9 @@ class Workplace {
   };
 
   factory Workplace.fromJson(Map<String, dynamic> json) => Workplace(
-    id: json['id'] as String,
-    name: json['name'] as String? ?? '',
-    colorValue: (json['colorValue'] as num?)?.toInt() ?? 0xFF2F80ED,
+    id: json['id']?.toString() ?? '',
+    name: json['name']?.toString() ?? '',
+    colorValue: _intFromJson(json['colorValue'], 0xFF2F80ED),
     schedule: Schedule.fromJson(
       Map<String, dynamic>.from(json['schedule'] as Map? ?? const {}),
     ),
@@ -1344,14 +1552,12 @@ class FinancialGoal {
   };
 
   factory FinancialGoal.fromJson(Map<String, dynamic> json) => FinancialGoal(
-    id: json['id'] as String,
-    title: json['title'] as String? ?? '',
-    targetMinor: (json['targetMinor'] as num?)?.toInt() ?? 0,
-    deadline:
-        DateTime.tryParse(json['deadline'] as String? ?? '') ?? DateTime.now(),
+    id: json['id']?.toString() ?? '',
+    title: json['title']?.toString() ?? '',
+    targetMinor: _intFromJson(json['targetMinor']),
+    deadline: _parseDateTimeSafe(json['deadline']),
     workplaceId: json['workplaceId'] as String?,
-    createdAt:
-        DateTime.tryParse(json['createdAt'] as String? ?? '') ?? DateTime.now(),
+    createdAt: _parseDateTimeSafe(json['createdAt']),
   );
 }
 
@@ -1407,18 +1613,16 @@ class Expense {
   };
 
   factory Expense.fromJson(Map<String, dynamic> json) => Expense(
-    id: json['id'] as String,
-    date: DateTime.tryParse(json['date'] as String? ?? '') ?? DateTime.now(),
+    id: json['id']?.toString() ?? '',
+    date: _parseDateTimeSafe(json['date']),
     category: ExpenseCategory.values.byNameOr(
       json['category'] as String?,
       ExpenseCategory.other,
     ),
-    amountMinor: (json['amountMinor'] as num?)?.toInt() ?? 0,
-    comment: json['comment'] as String? ?? '',
-    createdAt:
-        DateTime.tryParse(json['createdAt'] as String? ?? '') ?? DateTime.now(),
-    updatedAt:
-        DateTime.tryParse(json['updatedAt'] as String? ?? '') ?? DateTime.now(),
+    amountMinor: _intFromJson(json['amountMinor']),
+    comment: json['comment']?.toString() ?? '',
+    createdAt: _parseDateTimeSafe(json['createdAt']),
+    updatedAt: _parseDateTimeSafe(json['updatedAt']),
     workplaceId: json['workplaceId'] as String?,
   );
 }
@@ -1534,55 +1738,57 @@ class AppState {
     if (version != 1 && version != 2 && version != 3 && version != 4) {
       throw const FormatException('Unsupported backup version.');
     }
+    final settingsRaw = json['settings'];
+    final scheduleRaw = json['schedule'];
+    final paymentRaw = json['payment'];
+    if (settingsRaw is! Map || scheduleRaw is! Map || paymentRaw is! Map) {
+      throw const FormatException('Invalid top-level backup sections.');
+    }
     return AppState(
-      settings: AppSettings.fromJson(
-        Map<String, dynamic>.from(json['settings'] as Map),
+      settings: AppSettings.fromJson(Map<String, dynamic>.from(settingsRaw)),
+      schedule: Schedule.fromJson(Map<String, dynamic>.from(scheduleRaw)),
+      payment: PaymentSettings.fromJson(Map<String, dynamic>.from(paymentRaw)),
+      colleagues: List<Colleague>.unmodifiable(
+        (json['colleagues'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((item) => Colleague.fromJson(Map<String, dynamic>.from(item))),
       ),
-      schedule: Schedule.fromJson(
-        Map<String, dynamic>.from(json['schedule'] as Map),
+      shifts: List<Shift>.unmodifiable(
+        (json['shifts'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((item) => Shift.fromJson(Map<String, dynamic>.from(item))),
       ),
-      payment: PaymentSettings.fromJson(
-        Map<String, dynamic>.from(json['payment'] as Map),
+      payouts: List<Payout>.unmodifiable(
+        (json['payouts'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((item) => Payout.fromJson(Map<String, dynamic>.from(item))),
       ),
-      colleagues: (json['colleagues'] as List<dynamic>? ?? const [])
-          .map(
-            (item) =>
-                Colleague.fromJson(Map<String, dynamic>.from(item as Map)),
-          )
-          .toList(),
-      shifts: (json['shifts'] as List<dynamic>? ?? const [])
-          .map((item) => Shift.fromJson(Map<String, dynamic>.from(item as Map)))
-          .toList(),
-      payouts: (json['payouts'] as List<dynamic>? ?? const [])
-          .map(
-            (item) => Payout.fromJson(Map<String, dynamic>.from(item as Map)),
-          )
-          .toList(),
-      workplaces: (json['workplaces'] as List<dynamic>? ?? const [])
-          .map(
-            (item) =>
-                Workplace.fromJson(Map<String, dynamic>.from(item as Map)),
-          )
-          .toList(),
-      goals: (json['goals'] as List<dynamic>? ?? const [])
-          .map(
-            (item) =>
-                FinancialGoal.fromJson(Map<String, dynamic>.from(item as Map)),
-          )
-          .toList(),
-      expenses: (json['expenses'] as List<dynamic>? ?? const [])
-          .map(
-            (item) => Expense.fromJson(Map<String, dynamic>.from(item as Map)),
-          )
-          .toList(),
-      recurringExpenses:
-          (json['recurringExpenses'] as List<dynamic>? ?? const [])
-              .map(
-                (item) => RecurringExpenseRule.fromJson(
-                  Map<String, dynamic>.from(item as Map),
-                ),
-              )
-              .toList(),
+      workplaces: List<Workplace>.unmodifiable(
+        (json['workplaces'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((item) => Workplace.fromJson(Map<String, dynamic>.from(item))),
+      ),
+      goals: List<FinancialGoal>.unmodifiable(
+        (json['goals'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map(
+              (item) => FinancialGoal.fromJson(Map<String, dynamic>.from(item)),
+            ),
+      ),
+      expenses: List<Expense>.unmodifiable(
+        (json['expenses'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((item) => Expense.fromJson(Map<String, dynamic>.from(item))),
+      ),
+      recurringExpenses: List<RecurringExpenseRule>.unmodifiable(
+        (json['recurringExpenses'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map(
+              (item) => RecurringExpenseRule.fromJson(
+                Map<String, dynamic>.from(item),
+              ),
+            ),
+      ),
     );
   }
 }

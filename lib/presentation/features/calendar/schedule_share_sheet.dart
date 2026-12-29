@@ -25,6 +25,7 @@ Future<void> showScheduleShareSheet(
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     backgroundColor: Colors.transparent,
     builder: (_) => _ScheduleShareSheetBody(month: month),
   );
@@ -183,12 +184,14 @@ class _ScheduleShareSheetBodyState
         ).format(monthStart);
 
         final workDays = <int>{};
+        final splitDays = <int, int>{};
+        var totalShiftsCount = 0;
         for (
           var d = monthStart;
           d.isBefore(nextMonth);
-          d = d.add(const Duration(days: 1))
+          d = DateTime(d.year, d.month, d.day + 1)
         ) {
-          final recorded = state.shifts.where((s) {
+          final dayShifts = state.shifts.where((s) {
             if (activeWorkplaceId != null &&
                 s.workplaceId != activeWorkplaceId) {
               return false;
@@ -196,14 +199,34 @@ class _ScheduleShareSheetBodyState
             return s.date.year == d.year &&
                 s.date.month == d.month &&
                 s.date.day == d.day;
-          }).firstOrNull;
-          if (recorded != null) {
-            if (recorded.kind.isWorking) workDays.add(d.day);
+          }).toList();
+          if (dayShifts.isNotEmpty) {
+            final workingCount =
+                dayShifts.where((s) => s.kind.isWorking).length;
+            if (workingCount > 0) {
+              workDays.add(d.day);
+              totalShiftsCount += workingCount;
+              if (workingCount > 1) {
+                splitDays[d.day] = workingCount;
+              }
+            }
           } else if (scheduleService.isWorkDay(schedule, d)) {
             workDays.add(d.day);
+            totalShiftsCount++;
           }
         }
         final daysInMonth = nextMonth.difference(monthStart).inDays;
+        final isDark = Theme.of(context).brightness == Brightness.dark;
+        final exportCardBg = isDark
+            ? const Color(0xFF161B22)
+            : const Color(0xFFFFFFFF);
+        final exportBorderColor =
+            style.borderWidth > 0 && style.borderColor.a > 0
+            ? style.borderColor
+            : scheme.outlineVariant;
+        final exportCellBg = isDark
+            ? const Color(0xFF222934)
+            : const Color(0xFFEEF1F5);
 
         return Container(
           decoration: BoxDecoration(
@@ -238,10 +261,20 @@ class _ScheduleShareSheetBodyState
                     ],
                   ),
                   SizedBox(height: style.elementGap),
+                  // Solid opaque card inside RepaintBoundary so PNG export never
+                  // captures translucent BackdropFilter artifacts.
                   RepaintBoundary(
                     key: _cardKey,
-                    child: CraftCard(
-                      elevated: true,
+                    child: Container(
+                      padding: EdgeInsets.all(style.cardPadding),
+                      decoration: BoxDecoration(
+                        color: exportCardBg,
+                        borderRadius: BorderRadius.circular(style.outerRadius),
+                        border: Border.all(
+                          color: exportBorderColor,
+                          width: style.borderWidth > 0 ? style.borderWidth : 1,
+                        ),
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -254,13 +287,14 @@ class _ScheduleShareSheetBodyState
                                       ?.copyWith(
                                         fontWeight: style.headingWeight,
                                         letterSpacing: style.displayTracking,
+                                        color: scheme.onSurface,
                                       ),
                                 ),
                               ),
                               Text(
                                 isRu
-                                    ? '${workDays.length} смен'
-                                    : '${workDays.length} shifts',
+                                    ? '$totalShiftsCount смен'
+                                    : '$totalShiftsCount shifts',
                                 style: Theme.of(context).textTheme.labelLarge
                                     ?.copyWith(
                                       color: scheme.primary,
@@ -284,23 +318,53 @@ class _ScheduleShareSheetBodyState
                                   decoration: BoxDecoration(
                                     color: workDays.contains(day)
                                         ? scheme.primary
-                                        : scheme.surfaceContainerHighest,
+                                        : exportCellBg,
                                     borderRadius: BorderRadius.circular(
                                       style.innerRadius(12),
                                     ),
                                   ),
-                                  child: Text(
-                                    '$day',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                      color: workDays.contains(day)
-                                          ? scheme.onPrimary
-                                          : scheme.onSurfaceVariant,
-                                    ),
+                                  child: Stack(
+                                    clipBehavior: Clip.none,
+                                    alignment: Alignment.center,
+                                    children: [
+                                      Text(
+                                        '$day',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          fontFeatures: const [
+                                            FontFeature.tabularFigures(),
+                                          ],
+                                          color: workDays.contains(day)
+                                              ? scheme.onPrimary
+                                              : scheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                      if ((splitDays[day] ?? 1) > 1)
+                                        Positioned(
+                                          right: -4,
+                                          top: -4,
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 3,
+                                              vertical: 0.5,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: scheme.tertiary,
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                            ),
+                                            child: Text(
+                                              '×${splitDays[day]}',
+                                              style: TextStyle(
+                                                fontSize: 8,
+                                                fontWeight: FontWeight.w800,
+                                                color: scheme.onTertiary,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 ),
                             ],

@@ -17,8 +17,10 @@
         android:layout_height="match_parent"
         android:gravity="center_vertical"
         android:orientation="vertical"
-        android:paddingHorizontal="16dp"
-        android:paddingVertical="14dp">
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="10dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -65,8 +67,10 @@
                     android:ellipsize="end"
                     android:includeFontPadding="false"
                     android:maxLines="1"
-                    android:paddingHorizontal="8dp"
-                    android:paddingVertical="3dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:paddingTop="2dp"
+                    android:paddingBottom="2dp"
                     android:text="@string/widget_preview_workplace"
                     android:textColor="#FFF5F4F0"
                     android:textSize="10sp"
@@ -78,8 +82,8 @@
         <LinearLayout
             android:id="@+id/widget_week_strip"
             android:layout_width="match_parent"
-            android:layout_height="58dp"
-            android:layout_marginTop="10dp"
+            android:layout_height="54dp"
+            android:layout_marginTop="8dp"
             android:baselineAligned="false"
             android:gravity="center"
             android:orientation="horizontal">
@@ -93,7 +97,7 @@
                 </LinearLayout>
             </FrameLayout>
 
-            <FrameLayout android:id="@+id/day_1_box" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="2dp" android:layout_weight="1">
+            <FrameLayout android:id="@+id/day_1_box" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginStart="2dp" android:layout_marginEnd="2dp" android:layout_weight="1">
                 <ImageView android:id="@+id/day_1_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_preview_day_bg" />
                 <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical">
                     <TextView android:id="@+id/day_1_wd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:text="@string/widget_preview_wd_1" android:textColor="#FF94A3B8" android:textSize="10sp" />
@@ -102,7 +106,7 @@
                 </LinearLayout>
             </FrameLayout>
 
-            <FrameLayout android:id="@+id/day_2_box" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="2dp" android:layout_weight="1">
+            <FrameLayout android:id="@+id/day_2_box" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginStart="2dp" android:layout_marginEnd="2dp" android:layout_weight="1">
                 <ImageView android:id="@+id/day_2_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_preview_day_bg" />
                 <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical">
                     <TextView android:id="@+id/day_2_wd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:text="@string/widget_preview_wd_2" android:textColor="#FF94A3B8" android:textSize="10sp" />
@@ -111,7 +115,7 @@
                 </LinearLayout>
             </FrameLayout>
 
-            <FrameLayout android:id="@+id/day_3_box" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="2dp" android:layout_weight="1">
+            <FrameLayout android:id="@+id/day_3_box" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginStart="2dp" android:layout_marginEnd="2dp" android:layout_weight="1">
                 <ImageView android:id="@+id/day_3_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_preview_day_bg" />
                 <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical">
                     <TextView android:id="@+id/day_3_wd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:text="@string/widget_preview_wd_3" android:textColor="#FF94A3B8" android:textSize="10sp" />
@@ -120,7 +124,7 @@
                 </LinearLayout>
             </FrameLayout>
 
-            <FrameLayout android:id="@+id/day_4_box" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="2dp" android:layout_weight="1">
+            <FrameLayout android:id="@+id/day_4_box" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginStart="2dp" android:layout_marginEnd="2dp" android:layout_weight="1">
                 <ImageView android:id="@+id/day_4_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_preview_day_bg" />
                 <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical">
                     <TextView android:id="@+id/day_4_wd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:text="@string/widget_preview_wd_4" android:textColor="#FF94A3B8" android:textSize="10sp" />
@@ -129,7 +133,7 @@
                 </LinearLayout>
             </FrameLayout>
 
-            <FrameLayout android:id="@+id/day_5_box" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginHorizontal="2dp" android:layout_weight="1">
+            <FrameLayout android:id="@+id/day_5_box" android:layout_width="0dp" android:layout_height="match_parent" android:layout_marginStart="2dp" android:layout_marginEnd="2dp" android:layout_weight="1">
                 <ImageView android:id="@+id/day_5_bg" android:layout_width="match_parent" android:layout_height="match_parent" android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_preview_day_bg" />
                 <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical">
                     <TextView android:id="@+id/day_5_wd" android:layout_width="wrap_content" android:layout_height="wrap_content" android:includeFontPadding="false" android:maxLines="1" android:text="@string/widget_preview_wd_5" android:textColor="#FF94A3B8" android:textSize="10sp" />
@@ -152,7 +156,7 @@
             android:id="@+id/widget_shift_line"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="8dp"
             android:ellipsize="end"
             android:fontFeatureSettings="tnum"
             android:includeFontPadding="false"
@@ -166,7 +170,7 @@
             android:id="@+id/widget_goal_progress_bar"
             android:layout_width="match_parent"
             android:layout_height="8dp"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="6dp"
             android:importantForAccessibility="no"
             android:scaleType="fitXY"
             android:src="@drawable/widget_preview_progress" />
@@ -175,7 +179,7 @@
             android:id="@+id/widget_goal_text"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="5dp"
             android:ellipsize="end"
             android:fontFeatureSettings="tnum"
             android:includeFontPadding="false"

@@ -41,37 +41,58 @@ class LauncherAndWidgetsSection extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 10),
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: LauncherIconStyle.values.length,
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 3,
-            crossAxisSpacing: 10,
-            mainAxisSpacing: 10,
-            mainAxisExtent: 112,
-          ),
-          itemBuilder: (context, idx) {
-            final iconStyle = LauncherIconStyle.values[idx];
-            final selected = data.settings.launcherIcon == iconStyle;
-            return _LauncherIconTile(
-              iconStyle: iconStyle,
-              label: strings.launcherIconName(iconStyle),
-              selected: selected,
-              onTap: () async {
-                await controller.setLauncherIcon(iconStyle);
-                await LauncherIconBridge.setActiveIcon(iconStyle);
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        strings.isRu
-                            ? 'Ярлык «${strings.launcherIconName(iconStyle)}» применён'
-                            : 'Launcher icon "${strings.launcherIconName(iconStyle)}" applied',
-                      ),
-                    ),
-                  );
-                }
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+            final crossAxisCount =
+                constraints.maxWidth < 300 || textScale > 1.7 ? 2 : 3;
+            final extent =
+                (92.0 + 26.0 * textScale.clamp(1.0, 2.2)).ceilToDouble();
+            return GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: LauncherIconStyle.values.length,
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: crossAxisCount,
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+                mainAxisExtent: extent,
+              ),
+              itemBuilder: (context, idx) {
+                final iconStyle = LauncherIconStyle.values[idx];
+                final selected = data.settings.launcherIcon == iconStyle;
+                return _LauncherIconTile(
+                  iconStyle: iconStyle,
+                  label: strings.launcherIconName(iconStyle),
+                  selected: selected,
+                  onTap: () async {
+                    final applied =
+                        await LauncherIconBridge.setActiveIcon(iconStyle);
+                    if (!applied) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(strings.launcherIconApplyFailed),
+                            backgroundColor: scheme.error,
+                          ),
+                        );
+                      }
+                      return;
+                    }
+                    await controller.setLauncherIcon(iconStyle);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            strings.isRu
+                                ? 'Ярлык «${strings.launcherIconName(iconStyle)}» применён'
+                                : 'Launcher icon "${strings.launcherIconName(iconStyle)}" applied',
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                );
               },
             );
           },
@@ -206,36 +227,46 @@ class _LauncherIconTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final style = StyleSpec.of(context);
-    return TactilePressable(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 220),
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          color: selected
-              ? scheme.primaryContainer.withValues(alpha: 0.55)
-              : style.surfaceCard,
-          borderRadius: BorderRadius.circular(style.controlRadius),
-          border: Border.all(
-            color: selected ? scheme.primary : style.borderColor,
-            width: selected ? 2 : style.borderWidth.clamp(1.0, 2.5),
-          ),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            _MiniLauncherIconArt(iconStyle: iconStyle),
-            const SizedBox(height: 6),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-              ),
+    final unselectedBorder = style.borderWidth > 0 && style.borderColor.a > 0
+        ? style.borderColor
+        : scheme.outlineVariant;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: TactilePressable(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: selected
+                ? scheme.primaryContainer.withValues(alpha: 0.55)
+                : style.surfaceCard,
+            borderRadius: BorderRadius.circular(style.controlRadius),
+            border: Border.all(
+              color: selected ? scheme.primary : unselectedBorder,
+              width: selected ? 2 : style.borderWidth.clamp(1.0, 2.5),
             ),
-          ],
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              _MiniLauncherIconArt(iconStyle: iconStyle),
+              const SizedBox(height: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -417,7 +448,9 @@ class _WidgetLivePreview extends StatelessWidget {
                   ? (strings.isRu ? 'Режим: только расписание' : 'Mode: schedule only')
                   : hide
                   ? '${strings.isRu ? "Выплата" : "Payout"}: •••• ${data.settings.currency.symbol}'
-                  : '${strings.isRu ? "Выплата" : "Payout"}: ${data.payment.advanceDay}-го / ${data.payment.salaryDay}-го',
+                  : (data.payment.payoutCycle == PayoutCycle.twiceMonthly
+                        ? '${strings.isRu ? "Выплата" : "Payout"}: ${strings.ordinalDay(data.payment.advanceDay)} / ${strings.ordinalDay(data.payment.salaryDay)}'
+                        : '${strings.isRu ? "Выплата" : "Payout"}: ${strings.payoutCycleName(data.payment.payoutCycle)}'),
               style: TextStyle(
                 fontSize: 12,
                 color: scheme.onSurfaceVariant,

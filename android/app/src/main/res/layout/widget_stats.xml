@@ -17,8 +17,10 @@
         android:layout_height="match_parent"
         android:gravity="center_vertical"
         android:orientation="vertical"
-        android:paddingHorizontal="14dp"
-        android:paddingVertical="12dp">
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp">
 
         <TextView
             android:id="@+id/widget_title"
@@ -37,21 +39,21 @@
             android:id="@+id/widget_month_earnings"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="4dp"
             android:ellipsize="end"
             android:fontFeatureSettings="tnum"
             android:includeFontPadding="false"
             android:maxLines="1"
             android:text="@string/widget_preview_month_amount"
             android:textColor="#FFF5F4F0"
-            android:textSize="18sp"
+            android:textSize="17sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_worked_hours"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="2dp"
             android:ellipsize="end"
             android:fontFeatureSettings="tnum"
             android:includeFontPadding="false"
@@ -65,7 +67,7 @@
             android:id="@+id/widget_goal_progress_bar"
             android:layout_width="match_parent"
             android:layout_height="7dp"
-            android:layout_marginTop="8dp"
+            android:layout_marginTop="6dp"
             android:importantForAccessibility="no"
             android:scaleType="fitXY"
             android:src="@drawable/widget_preview_progress" />
@@ -74,7 +76,7 @@
             android:id="@+id/widget_goal_pace"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="4dp"
             android:ellipsize="end"
             android:fontFeatureSettings="tnum"
             android:includeFontPadding="false"

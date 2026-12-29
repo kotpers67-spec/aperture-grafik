@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../../../application/app_controller.dart';
 import '../../../core/formatting/currency_formatter.dart';
+import '../../../core/l10n/strings.dart';
 import '../../../core/motion/tactile_physics.dart';
 import '../../../core/theme/style_spec.dart';
 import '../../../domain/finance_service.dart';
@@ -439,11 +440,21 @@ class GoalsPage extends ConsumerWidget {
     );
     DateTime deadline =
         existing?.deadline ?? DateTime.now().add(const Duration(days: 30));
+    final multiWp = state.settings.featureModules.multiWorkplaceEnabled;
     String? workplaceId = existing?.workplaceId;
-    final workplaces = state.workplaces.where((w) => !w.archived).toList();
-    if (workplaceId != null && !workplaces.any((w) => w.id == workplaceId)) {
+    final activeWorkplaces = state.workplaces
+        .where((w) => !w.archived)
+        .toList();
+    final existingWp = workplaceId == null
+        ? null
+        : state.workplaces.where((w) => w.id == workplaceId).firstOrNull;
+    if (workplaceId != null && existingWp == null) {
       workplaceId = null;
     }
+    final selectableWorkplaces = [
+      ...activeWorkplaces,
+      if (existingWp != null && existingWp.archived) existingWp,
+    ];
 
     await showModalBottomSheet<void>(
       context: context,
@@ -458,7 +469,9 @@ class GoalsPage extends ConsumerWidget {
             final bottomInset = MediaQuery.viewInsetsOf(ctx).bottom;
             final selectedWp = workplaceId == null
                 ? null
-                : workplaces.where((w) => w.id == workplaceId).firstOrNull;
+                : state.workplaces
+                      .where((w) => w.id == workplaceId)
+                      .firstOrNull;
             return Container(
               constraints: BoxConstraints(
                 maxHeight: MediaQuery.sizeOf(ctx).height * 0.9,
@@ -468,145 +481,121 @@ class GoalsPage extends ConsumerWidget {
                 borderRadius: BorderRadius.vertical(
                   top: Radius.circular(style.outerRadius),
                 ),
-                border: style.borderWidth > 0
+                border: style.borderWidth > 0 && style.borderColor.a > 0
                     ? Border.all(
                         color: style.borderColor,
                         width: style.borderWidth,
                       )
                     : null,
               ),
-              padding: EdgeInsets.fromLTRB(
-                style.cardPadding,
-                style.cardPadding,
-                style.cardPadding,
-                style.cardPadding + bottomInset,
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            existing == null
-                                ? (isRu ? 'Новая цель' : 'New goal')
-                                : (isRu ? 'Редактировать цель' : 'Edit goal'),
-                            style: Theme.of(ctx).textTheme.titleLarge?.copyWith(
-                              fontWeight: style.headingWeight,
-                            ),
-                          ),
-                        ),
-                        if (existing != null)
-                          IconButton(
-                            tooltip: isRu ? 'Удалить' : 'Delete',
-                            icon: Icon(
-                              Icons.delete_outline_rounded,
-                              color: scheme.error,
-                            ),
-                            onPressed: () async {
-                              final confirmed = await showDialog<bool>(
-                                context: ctx,
-                                builder: (dCtx) => AlertDialog(
-                                  title: Text(
-                                    isRu ? 'Удалить цель?' : 'Delete goal?',
-                                  ),
-                                  content: Text(existing.title),
-                                  actions: [
-                                    TextButton(
-                                      onPressed: () =>
-                                          Navigator.pop(dCtx, false),
-                                      child: Text(isRu ? 'Отмена' : 'Cancel'),
-                                    ),
-                                    FilledButton(
-                                      onPressed: () =>
-                                          Navigator.pop(dCtx, true),
-                                      child: Text(isRu ? 'Удалить' : 'Delete'),
-                                    ),
-                                  ],
-                                ),
-                              );
-                              if (confirmed == true) {
-                                await ref
-                                    .read(appControllerProvider.notifier)
-                                    .deleteGoal(existing.id);
-                                if (ctx.mounted) Navigator.pop(ctx);
-                              }
-                            },
-                          ),
-                      ],
-                    ),
-                    SizedBox(height: style.elementGap),
-                    TextField(
-                      controller: titleCtrl,
-                      textCapitalization: TextCapitalization.sentences,
-                      decoration: InputDecoration(
-                        labelText: isRu ? 'Название цели' : 'Goal title',
-                        hintText: isRu ? 'Например: Отпуск' : 'e.g. Vacation',
-                        prefixIcon: const Icon(Icons.flag_rounded),
-                      ),
-                    ),
-                    SizedBox(height: style.elementGap),
-                    TextField(
-                      controller: amountCtrl,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      style: const TextStyle(
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                      decoration: InputDecoration(
-                        labelText: isRu
-                            ? 'Сумма (${currency.symbol})'
-                            : 'Target amount (${currency.symbol})',
-                        prefixIcon: const Icon(Icons.savings_outlined),
-                      ),
-                    ),
-                    SizedBox(height: style.elementGap),
-                    CraftCard(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 12,
-                      ),
-                      onTap: () async {
-                        final picked = await showDatePicker(
-                          context: ctx,
-                          initialDate: deadline,
-                          firstDate: DateTime.now().subtract(
-                            const Duration(days: 365),
-                          ),
-                          lastDate: DateTime.now().add(
-                            const Duration(days: 3650),
-                          ),
-                        );
-                        if (picked != null) {
-                          setModalState(() => deadline = picked);
-                        }
-                      },
-                      child: Row(
+              child: SafeArea(
+                top: false,
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(
+                    style.cardPadding,
+                    style.cardPadding,
+                    style.cardPadding,
+                    style.cardPadding + bottomInset,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
                         children: [
-                          const Icon(Icons.event_rounded, size: 20),
-                          const SizedBox(width: 12),
                           Expanded(
                             child: Text(
-                              isRu ? 'Дедлайн' : 'Deadline',
-                              style: Theme.of(ctx).textTheme.bodyMedium,
+                              existing == null
+                                  ? (isRu ? 'Новая цель' : 'New goal')
+                                  : (isRu ? 'Редактировать цель' : 'Edit goal'),
+                              style: Theme.of(ctx).textTheme.titleLarge
+                                  ?.copyWith(fontWeight: style.headingWeight),
                             ),
                           ),
-                          Text(
-                            DateFormat('dd.MM.yyyy').format(deadline),
-                            style: Theme.of(ctx).textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
+                          if (existing != null)
+                            IconButton(
+                              tooltip: isRu ? 'Удалить' : 'Delete',
+                              icon: Icon(
+                                Icons.delete_outline_rounded,
+                                color: scheme.error,
+                              ),
+                              onPressed: () async {
+                                final confirmed = await showDialog<bool>(
+                                  context: ctx,
+                                  builder: (dCtx) => AlertDialog(
+                                    title: Text(
+                                      isRu ? 'Удалить цель?' : 'Delete goal?',
+                                    ),
+                                    content: Text(existing.title),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () =>
+                                            Navigator.pop(dCtx, false),
+                                        child: Text(isRu ? 'Отмена' : 'Cancel'),
+                                      ),
+                                      FilledButton(
+                                        onPressed: () =>
+                                            Navigator.pop(dCtx, true),
+                                        child: Text(isRu ? 'Удалить' : 'Delete'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (!ctx.mounted) return;
+                                if (confirmed == true) {
+                                  final deleted = await ref
+                                      .read(appControllerProvider.notifier)
+                                      .deleteGoal(existing.id);
+                                  if (!ctx.mounted) return;
+                                  if (!deleted) {
+                                    ScaffoldMessenger.of(ctx).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          Strings(
+                                            state.settings.language,
+                                          ).saveFailedError,
+                                        ),
+                                      ),
+                                    );
+                                    return;
+                                  }
+                                  Navigator.pop(ctx);
+                                }
+                              },
                             ),
+                          IconButton(
+                            tooltip: isRu ? 'Закрыть' : 'Close',
+                            icon: const Icon(Icons.close_rounded),
+                            onPressed: () => Navigator.pop(ctx),
                           ),
                         ],
                       ),
-                    ),
-                    if (workplaces.isNotEmpty) ...[
+                      SizedBox(height: style.elementGap),
+                      TextField(
+                        controller: titleCtrl,
+                        textCapitalization: TextCapitalization.sentences,
+                        decoration: InputDecoration(
+                          labelText: isRu ? 'Название цели' : 'Goal title',
+                          hintText: isRu ? 'Например: Отпуск' : 'e.g. Vacation',
+                          prefixIcon: const Icon(Icons.flag_rounded),
+                        ),
+                      ),
+                      SizedBox(height: style.elementGap),
+                      TextField(
+                        controller: amountCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        style: const TextStyle(
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                        decoration: InputDecoration(
+                          labelText: isRu
+                              ? 'Сумма (${currency.symbol})'
+                              : 'Target amount (${currency.symbol})',
+                          prefixIcon: const Icon(Icons.savings_outlined),
+                        ),
+                      ),
                       SizedBox(height: style.elementGap),
                       CraftCard(
                         padding: const EdgeInsets.symmetric(
@@ -614,131 +603,193 @@ class GoalsPage extends ConsumerWidget {
                           vertical: 12,
                         ),
                         onTap: () async {
-                          final picked = await showCraftSelectorSheet<String>(
+                          final picked = await showDatePicker(
                             context: ctx,
-                            title: isRu ? 'Место работы' : 'Workplace',
-                            items: [
-                              CraftOptionItem<String>(
-                                value: _allWorkplacesSentinel,
-                                title: isRu ? 'Все места' : 'All workplaces',
-                                subtitle: isRu
-                                    ? 'Учитывать заработок по всем точкам'
-                                    : 'Include earnings across all workplaces',
-                                icon: Icons.all_inclusive_rounded,
-                              ),
-                              for (final wp in workplaces)
-                                CraftOptionItem<String>(
-                                  value: wp.id,
-                                  title: wp.name,
-                                  accentColor: Color(wp.colorValue),
-                                ),
-                            ],
-                            selectedValue:
-                                workplaceId ?? _allWorkplacesSentinel,
-                            searchable: workplaces.length > 5,
-                            isRussian: isRu,
+                            initialDate: deadline,
+                            firstDate: DateTime.now().subtract(
+                              const Duration(days: 365),
+                            ),
+                            lastDate: DateTime.now().add(
+                              const Duration(days: 3650),
+                            ),
                           );
-                          if (picked != null) {
+                          if (!ctx.mounted || picked == null) return;
+                          setModalState(() => deadline = picked);
+                        },
+                        child: Row(
+                          children: [
+                            const Icon(Icons.event_rounded, size: 20),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                isRu ? 'Дедлайн' : 'Deadline',
+                                style: Theme.of(ctx).textTheme.bodyMedium,
+                              ),
+                            ),
+                            Text(
+                              DateFormat('dd.MM.yyyy').format(deadline),
+                              style: Theme.of(ctx).textTheme.titleSmall
+                                  ?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (multiWp && selectableWorkplaces.isNotEmpty) ...[
+                        SizedBox(height: style.elementGap),
+                        CraftCard(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          onTap: () async {
+                            final picked = await showCraftSelectorSheet<String>(
+                              context: ctx,
+                              title: isRu ? 'Место работы' : 'Workplace',
+                              items: [
+                                CraftOptionItem<String>(
+                                  value: _allWorkplacesSentinel,
+                                  title: isRu ? 'Все места' : 'All workplaces',
+                                  subtitle: isRu
+                                      ? 'Учитывать заработок по всем точкам'
+                                      : 'Include earnings across all workplaces',
+                                  icon: Icons.all_inclusive_rounded,
+                                ),
+                                for (final wp in selectableWorkplaces)
+                                  CraftOptionItem<String>(
+                                    value: wp.id,
+                                    title: wp.archived
+                                        ? '${wp.name} (${isRu ? 'Архив' : 'Archived'})'
+                                        : wp.name,
+                                    accentColor: Color(wp.colorValue),
+                                  ),
+                              ],
+                              selectedValue:
+                                  workplaceId ?? _allWorkplacesSentinel,
+                              searchable: selectableWorkplaces.length > 5,
+                              isRussian: isRu,
+                            );
+                            if (!ctx.mounted || picked == null) return;
                             setModalState(
                               () => workplaceId =
                                   picked == _allWorkplacesSentinel
                                   ? null
                                   : picked,
                             );
-                          }
-                        },
-                        child: Row(
-                          children: [
-                            if (selectedWp != null)
-                              Container(
-                                width: 12,
-                                height: 12,
-                                decoration: BoxDecoration(
-                                  color: Color(selectedWp.colorValue),
-                                  shape: BoxShape.circle,
+                          },
+                          child: Row(
+                            children: [
+                              if (selectedWp != null)
+                                Container(
+                                  width: 12,
+                                  height: 12,
+                                  decoration: BoxDecoration(
+                                    color: Color(selectedWp.colorValue),
+                                    shape: BoxShape.circle,
+                                  ),
+                                )
+                              else
+                                const Icon(Icons.storefront_rounded, size: 20),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  isRu ? 'Место работы' : 'Workplace',
+                                  style: Theme.of(ctx).textTheme.bodyMedium,
                                 ),
-                              )
-                            else
-                              const Icon(Icons.storefront_rounded, size: 20),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                isRu ? 'Место работы' : 'Workplace',
-                                style: Theme.of(ctx).textTheme.bodyMedium,
                               ),
-                            ),
-                            Flexible(
-                              child: Text(
-                                selectedWp?.name ??
-                                    (isRu ? 'Все места' : 'All workplaces'),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(ctx).textTheme.titleSmall
-                                    ?.copyWith(fontWeight: FontWeight.w700),
+                              Flexible(
+                                child: Text(
+                                  selectedWp == null
+                                      ? (isRu ? 'Все места' : 'All workplaces')
+                                      : (selectedWp.archived
+                                            ? '${selectedWp.name} (${isRu ? 'Архив' : 'Archived'})'
+                                            : selectedWp.name),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(ctx).textTheme.titleSmall
+                                      ?.copyWith(fontWeight: FontWeight.w700),
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 4),
-                            Icon(
-                              Icons.unfold_more_rounded,
-                              size: 18,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ],
+                              const SizedBox(width: 4),
+                              Icon(
+                                Icons.unfold_more_rounded,
+                                size: 18,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      SizedBox(height: style.elementGap),
+                      Text(
+                        isRu
+                            ? 'В прогресс цели засчитывается чистый заработок за вычетом налогов и рабочих расходов.'
+                            : 'Goal progress tracks net earnings after taxes and work expenses.',
+                        style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
                         ),
                       ),
-                    ],
-                    SizedBox(height: style.elementGap),
-                    Text(
-                      isRu
-                          ? 'В прогресс цели засчитывается чистый заработок за вычетом налогов и рабочих расходов.'
-                          : 'Goal progress tracks net earnings after taxes and work expenses.',
-                      style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    SizedBox(height: style.sectionGap),
-                    CraftButton(
-                      label: isRu ? 'Сохранить' : 'Save',
-                      icon: Icons.check_rounded,
-                      expand: true,
-                      onPressed: () async {
-                        final title = titleCtrl.text.trim();
-                        final parsedMajor =
-                            double.tryParse(
-                              amountCtrl.text
-                                  .replaceAll(RegExp(r'\s+'), '')
-                                  .replaceAll(',', '.'),
-                            ) ??
-                            0;
-                        final targetMinor =
-                            parsedMajor.isFinite && parsedMajor > 0
-                            ? (parsedMajor * 100).round()
-                            : 0;
-                        if (title.isEmpty || targetMinor <= 0) {
-                          ScaffoldMessenger.of(ctx).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                isRu
-                                    ? 'Введите название и сумму больше 0'
-                                    : 'Enter a title and amount greater than 0',
-                              ),
-                            ),
+                      SizedBox(height: style.sectionGap),
+                      CraftButton(
+                        label: isRu ? 'Сохранить' : 'Save',
+                        icon: Icons.check_rounded,
+                        expand: true,
+                        onPressed: () async {
+                          final title = titleCtrl.text.trim();
+                          final parsedMajor = double.tryParse(
+                            amountCtrl.text
+                                .replaceAll(RegExp(r'\s+'), '')
+                                .replaceAll(',', '.'),
                           );
-                          return;
-                        }
-                        await ref
-                            .read(appControllerProvider.notifier)
-                            .saveGoal(
-                              id: existing?.id,
-                              title: title,
-                              targetMinor: targetMinor,
-                              deadline: deadline,
-                              workplaceId: workplaceId,
+                          final targetMinor =
+                              parsedMajor != null &&
+                                  parsedMajor.isFinite &&
+                                  parsedMajor > 0
+                              ? (parsedMajor * 100).round()
+                              : 0;
+                          if (title.isEmpty || targetMinor <= 0) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  isRu
+                                      ? 'Введите название и сумму больше 0'
+                                      : 'Enter a title and amount greater than 0',
+                                ),
+                              ),
                             );
-                        if (ctx.mounted) Navigator.pop(ctx);
-                      },
-                    ),
-                  ],
+                            return;
+                          }
+                          final saved = await ref
+                              .read(appControllerProvider.notifier)
+                              .saveGoal(
+                                id: existing?.id,
+                                title: title,
+                                targetMinor: targetMinor,
+                                deadline: deadline,
+                                workplaceId: workplaceId,
+                              );
+                          if (!ctx.mounted) return;
+                          if (!saved) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  Strings(
+                                    state.settings.language,
+                                  ).saveFailedError,
+                                ),
+                              ),
+                            );
+                            return;
+                          }
+                          Navigator.pop(ctx);
+                        },
+                      ),
+                    ],
+                  ),
                 ),
               ),
             );

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../../application/app_controller.dart';
@@ -15,6 +16,7 @@ import '../security/app_lock_screen.dart';
 import '../settings/app_settings_dialogs.dart';
 import '../settings/formula_builder_sheet.dart';
 import '../simulator/what_if_simulator_sheet.dart';
+import '../sync/aqsi_sync_sheet.dart';
 import '../updates/app_update_flows.dart';
 import '../workplaces/workplaces_sheet.dart';
 import 'launcher_and_widgets_section.dart';
@@ -33,6 +35,81 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   late final Future<PackageInfo> _packageInfoFuture =
       PackageInfo.fromPlatform();
 
+  Future<bool> _verifyLockBeforeDisable(
+    BuildContext context,
+    AppState data,
+    Strings strings,
+    AppLockService lockService,
+  ) async {
+    final hasPin = await lockService.hasPin();
+    if (!hasPin) return true;
+    if (data.settings.biometricsEnabled) {
+      final canBio = await lockService.canUseBiometrics();
+      if (canBio) {
+        final bioOk = await lockService.authenticateBiometric(
+          reason: strings.confirmPinToDisableLock,
+        );
+        if (bioOk) return true;
+      }
+    }
+    if (!context.mounted) return false;
+    final verified = await showDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (dialogCtx) => Dialog.fullscreen(
+        child: Stack(
+          children: [
+            AppLockScreen(
+              isRussian: strings.isRu,
+              biometricsEnabled: false,
+              lockService: lockService,
+              onUnlocked: () => Navigator.of(dialogCtx).pop(true),
+            ),
+            Positioned(
+              top: 8,
+              right: 8,
+              child: SafeArea(
+                child: IconButton(
+                  tooltip: strings.cancel,
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: () => Navigator.of(dialogCtx).pop(false),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    return verified == true;
+  }
+
+  String _aqsiTileSubtitle(AppState data, Strings strings) {
+    final hasOnlineShifts = data.shifts.any(
+      (s) => s.origin == DataOrigin.online,
+    );
+    final isConnected =
+        data.settings.aqsiOriginUrl != null ||
+        data.settings.aqsiStaffName != null;
+    final visLabel = switch (data.settings.dataVisibilityMode) {
+      DataVisibilityMode.combined => strings.dataVisibilityAllShort,
+      DataVisibilityMode.offlineOnly => strings.dataOriginOffline,
+      DataVisibilityMode.onlineOnly => strings.dataOriginOnline,
+    };
+    if (!isConnected && !hasOnlineShifts) {
+      return strings.aqsiSyncSubtitle;
+    }
+    final who = data.settings.aqsiStaffName?.isNotEmpty == true
+        ? data.settings.aqsiStaffName!
+        : strings.aqsiConnectedStatus;
+    final syncTime = data.settings.aqsiLastSyncAt != null
+        ? DateFormat(
+            strings.isRu ? 'dd.MM HH:mm' : 'MM/dd HH:mm',
+          ).format(data.settings.aqsiLastSyncAt!)
+        : null;
+    final timePart = syncTime != null ? ' · $syncTime' : '';
+    return '$who$timePart · $visLabel';
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = widget.data;
@@ -41,6 +118,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     final controller = ref.read(appControllerProvider.notifier);
     final scheme = Theme.of(context).colorScheme;
     final brightness = Theme.of(context).brightness;
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final styleTileExtent =
+        (96.0 + 24.0 * textScale.clamp(1.0, 2.2)).ceilToDouble();
     return PageScaffold(
       title: strings.profile,
       child: ListView(
@@ -246,11 +326,11 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             itemCount: AppDesignStyle.values.length,
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 2,
               crossAxisSpacing: 10,
               mainAxisSpacing: 10,
-              mainAxisExtent: 108,
+              mainAxisExtent: styleTileExtent,
             ),
             itemBuilder: (context, i) {
               final style = AppDesignStyle.values[i];
@@ -258,6 +338,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                 style: style,
                 scheme: scheme,
                 brightness: brightness,
+                currency: data.settings.currency,
                 selected: data.settings.designStyle == style,
                 subtitle: strings.designStyleDescription(style),
                 onTap: () => controller.updateSettings(
@@ -328,17 +409,26 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             SettingsSwitch(
               value: data.settings.appLockEnabled,
               onChanged: (value) async {
-                final lockService = AppLockService();
+                final lockService = AppLockService.instance;
                 if (value) {
                   final hasPin = await lockService.hasPin();
-                  if (!hasPin && context.mounted) {
+                  if (!hasPin) {
+                    if (!context.mounted) return;
                     final saved = await showPinSetupDialog(
                       context,
                       isRussian: strings.isRu,
                       lockService: lockService,
                     );
-                    if (!saved) return;
+                    if (!saved || !context.mounted) return;
                   }
+                } else {
+                  final verified = await _verifyLockBeforeDisable(
+                    context,
+                    data,
+                    strings,
+                    lockService,
+                  );
+                  if (!verified || !context.mounted) return;
                 }
                 await controller.setAppLockEnabled(value);
               },
@@ -365,7 +455,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                 onTap: () => showPinSetupDialog(
                   context,
                   isRussian: strings.isRu,
-                  lockService: AppLockService(),
+                  lockService: AppLockService.instance,
                 ),
               ),
             ],
@@ -428,6 +518,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                 isRussian: strings.isRu,
                 privacyHidden: data.settings.privacyHidden,
               );
+              if (!mounted) return;
               if (updated != null) {
                 await controller.updatePayment(updated);
               }
@@ -463,6 +554,14 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           ),
           const SizedBox(height: 18),
           SectionTitle(strings.isRu ? 'Данные' : 'Data'),
+          SettingsTile(
+            icon: data.settings.aqsiOriginUrl != null
+                ? Icons.cloud_done_outlined
+                : Icons.cloud_sync_outlined,
+            title: strings.aqsiSyncTitle,
+            subtitle: _aqsiTileSubtitle(data, strings),
+            onTap: () => showAqsiSyncSheet(context, ref),
+          ),
           SettingsTile(
             icon: Icons.upload_file_outlined,
             title: strings.isRu ? 'Экспорт backup' : 'Export backup',

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../application/app_controller.dart';
+import '../../../core/l10n/strings.dart';
 import '../../../domain/models.dart';
 import '../../../shared/widgets/craft_selectors.dart';
 import '../../shared/app_ui_helpers.dart';
@@ -19,6 +21,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   ScheduleType _type = ScheduleType.twoTwo;
   WorkTime _start = const WorkTime(9, 0);
   WorkTime _end = const WorkTime(21, 0);
+  int _customWorkDays = 2;
+  int _customRestDays = 2;
   final _rate = TextEditingController(text: '3000');
   final _percent = TextEditingController(text: '5');
   final _colleagues = TextEditingController();
@@ -45,21 +49,85 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       context: context,
       initialTime: TimeOfDay(hour: current.hour, minute: current.minute),
     );
-    if (picked != null) {
-      setState(
-        () => start
-            ? _start = WorkTime(picked.hour, picked.minute)
-            : _end = WorkTime(picked.hour, picked.minute),
-      );
+    if (!mounted || picked == null) return;
+    setState(
+      () => start
+          ? _start = WorkTime(picked.hour, picked.minute)
+          : _end = WorkTime(picked.hour, picked.minute),
+    );
+  }
+
+  double? _parseNonNegativeNumber(String raw) {
+    final normalized = raw.replaceAll(RegExp(r'\s+'), '').replaceAll(',', '.');
+    if (normalized.isEmpty) return 0.0;
+    final parsed = double.tryParse(normalized);
+    if (parsed == null || !parsed.isFinite || parsed < 0) return null;
+    return parsed;
+  }
+
+  void _commitPendingColleague() {
+    final pending = _colleagues.text.trim();
+    if (pending.isNotEmpty && !_names.contains(pending)) {
+      _names.add(pending);
     }
+    _colleagues.clear();
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  bool _validateCurrentStep(bool isRu) {
+    if (_step == 1 && _type == ScheduleType.weekdays && _weekdays.isEmpty) {
+      _showError(
+        isRu
+            ? 'Выберите хотя бы один рабочий день недели'
+            : 'Select at least one working weekday',
+      );
+      return false;
+    }
+    if (_step == 2) {
+      final rateMajor = _parseNonNegativeNumber(_rate.text);
+      final percentVal = _parseNonNegativeNumber(_percent.text);
+      if (rateMajor == null || percentVal == null || percentVal > 100) {
+        _showError(
+          isRu
+              ? 'Укажите корректные неотрицательные ставку и процент (0–100%)'
+              : 'Enter valid non-negative rate and revenue % (0–100%)',
+        );
+        return false;
+      }
+    }
+    return true;
   }
 
   Future<void> _finish() async {
+    final isRu = _language == AppLanguage.russian;
+    final rateMajor = _parseNonNegativeNumber(_rate.text);
+    final percentVal = _parseNonNegativeNumber(_percent.text);
+    if (rateMajor == null || percentVal == null || percentVal > 100) {
+      _showError(
+        isRu
+            ? 'Укажите корректные неотрицательные ставку и процент (0–100%)'
+            : 'Enter valid non-negative rate and revenue % (0–100%)',
+      );
+      return;
+    }
+    if (_type == ScheduleType.weekdays && _weekdays.isEmpty) {
+      _showError(
+        isRu
+            ? 'Выберите хотя бы один рабочий день недели'
+            : 'Select at least one working weekday',
+      );
+      return;
+    }
+    setState(_commitPendingColleague);
+
     final now = DateTime.now();
-    final rate = ((num.tryParse(_rate.text.replaceAll(',', '.')) ?? 0) * 100)
-        .round();
-    final percent =
-        num.tryParse(_percent.text.replaceAll(',', '.'))?.toDouble() ?? 0;
+    final rate = (rateMajor * 100).round();
     await ref
         .read(appControllerProvider.notifier)
         .completeOnboarding(
@@ -70,21 +138,25 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             weekdays: _weekdays,
             start: _start,
             end: _end,
+            customWorkDays: _customWorkDays,
+            customRestDays: _customRestDays,
           ),
           payment: PaymentSettings(
             dailyRateMinor: rate,
-            revenuePercent: percent,
+            revenuePercent: percentVal,
             advanceDay: 30,
             salaryDay: 15,
             advancePercent: 30,
           ),
-          colleagueNames: _names,
+          colleagueNames: List<String>.from(_names),
         );
+    if (!mounted) return;
   }
 
   @override
   Widget build(BuildContext context) {
     final isRu = _language == AppLanguage.russian;
+    final strings = Strings(_language);
     final titles = [
       'Aperture Grafik',
       isRu ? 'Ваш график' : 'Your schedule',
@@ -113,72 +185,89 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           ),
         ],
       ),
-      body: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: LinearProgressIndicator(
-                value: (_step + 1) / 5,
-                minHeight: 6,
-                backgroundColor: Theme.of(
-                  context,
-                ).colorScheme.surfaceContainerHighest,
+      body: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: LinearProgressIndicator(
+                  value: (_step + 1) / 5,
+                  minHeight: 6,
+                  backgroundColor: Theme.of(
+                    context,
+                  ).colorScheme.surfaceContainerHighest,
+                ),
               ),
-            ),
-            const SizedBox(height: 20),
-            Expanded(
-              child: AnimatedSwitcher(
-                duration: MediaQuery.of(context).disableAnimations
-                    ? Duration.zero
-                    : const Duration(milliseconds: 220),
-                child: KeyedSubtree(key: ValueKey(_step), child: _page(isRu)),
+              const SizedBox(height: 20),
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: MediaQuery.of(context).disableAnimations
+                      ? Duration.zero
+                      : const Duration(milliseconds: 220),
+                  child: KeyedSubtree(
+                    key: ValueKey(_step),
+                    child: _page(isRu, strings),
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: _step == 4
-                  ? _finish
-                  : () => setState(() => _step += 1),
-              child: Text(
-                _step == 4
-                    ? (isRu ? 'Начать' : 'Start')
-                    : (isRu ? 'Далее' : 'Next'),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: _step == 4
+                    ? _finish
+                    : () {
+                        if (!_validateCurrentStep(isRu)) return;
+                        setState(() {
+                          if (_step == 3) {
+                            _commitPendingColleague();
+                          }
+                          _step += 1;
+                        });
+                      },
+                child: Text(
+                  _step == 4
+                      ? (isRu ? 'Начать' : 'Start')
+                      : (isRu ? 'Далее' : 'Next'),
+                ),
               ),
-            ),
-            if (_step > 0)
-              TextButton(
-                onPressed: () => setState(() => _step -= 1),
-                child: Text(isRu ? 'Назад' : 'Back'),
-              ),
-          ],
+              if (_step > 0)
+                TextButton(
+                  onPressed: () => setState(() => _step -= 1),
+                  child: Text(isRu ? 'Назад' : 'Back'),
+                ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _page(bool isRu) => switch (_step) {
+  Widget _page(bool isRu, Strings strings) => switch (_step) {
     0 => ListView(
       padding: const EdgeInsets.only(top: 20, bottom: 12),
       children: [
-        Container(
-          width: 132,
-          height: 132,
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.primaryContainer,
-            shape: BoxShape.circle,
-          ),
-          child: Icon(
-            Icons.schedule_rounded,
-            size: 70,
-            color: Theme.of(context).colorScheme.onPrimaryContainer,
+        Center(
+          child: Container(
+            width: 132,
+            height: 132,
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.primaryContainer,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              Icons.schedule_rounded,
+              size: 70,
+              color: Theme.of(context).colorScheme.onPrimaryContainer,
+            ),
           ),
         ),
         const SizedBox(height: 28),
         Text(
           'APERTURE GRAFIK',
+          textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.labelLarge?.copyWith(
             color: Theme.of(context).colorScheme.primary,
             letterSpacing: 1.8,
@@ -237,6 +326,39 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               isRussian: isRu,
             ),
           ),
+        if (_type == ScheduleType.customCycle)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _OnboardingDayStepper(
+                    label: strings.customWorkDaysLabel,
+                    value: _customWorkDays,
+                    onDecrement: _customWorkDays > 1
+                        ? () => setState(() => _customWorkDays--)
+                        : null,
+                    onIncrement: _customWorkDays < 365
+                        ? () => setState(() => _customWorkDays++)
+                        : null,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _OnboardingDayStepper(
+                    label: strings.customRestDaysLabel,
+                    value: _customRestDays,
+                    onDecrement: _customRestDays > 1
+                        ? () => setState(() => _customRestDays--)
+                        : null,
+                    onIncrement: _customRestDays < 365
+                        ? () => setState(() => _customRestDays++)
+                        : null,
+                  ),
+                ),
+              ],
+            ),
+          ),
       ],
     ),
     2 => ListView(
@@ -245,6 +367,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         TextField(
           controller: _rate,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[0-9.,\s]')),
+          ],
           decoration: InputDecoration(
             labelText: isRu
                 ? 'Дневная ставка (${Currency.rub.symbol})'
@@ -255,6 +380,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         TextField(
           controller: _percent,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[0-9.,\s]')),
+          ],
           decoration: InputDecoration(
             labelText: isRu ? 'Процент от выручки' : 'Revenue percentage',
             suffixText: '%',
@@ -283,6 +411,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             Expanded(
               child: TextField(
                 controller: _colleagues,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => setState(_commitPendingColleague),
                 decoration: InputDecoration(
                   hintText: isRu ? 'Имя коллеги' : 'Colleague name',
                 ),
@@ -290,12 +420,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             ),
             const SizedBox(width: 8),
             IconButton.filled(
-              onPressed: () => setState(() {
-                if (_colleagues.text.trim().isNotEmpty) {
-                  _names.add(_colleagues.text.trim());
-                }
-                _colleagues.clear();
-              }),
+              onPressed: () => setState(_commitPendingColleague),
               icon: const Icon(Icons.add),
             ),
           ],
@@ -339,4 +464,65 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       ],
     ),
   };
+}
+
+class _OnboardingDayStepper extends StatelessWidget {
+  const _OnboardingDayStepper({
+    required this.label,
+    required this.value,
+    required this.onDecrement,
+    required this.onIncrement,
+  });
+
+  final String label;
+  final int value;
+  final VoidCallback? onDecrement;
+  final VoidCallback? onIncrement;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.remove_rounded, size: 18),
+                  onPressed: onDecrement,
+                ),
+                Text(
+                  '$value',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  onPressed: onIncrement,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

@@ -61,6 +61,27 @@ class DownloadProgress {
   }
 }
 
+enum UpdateCheckStatus { updateAvailable, upToDate, error }
+
+class UpdateCheckResult {
+  const UpdateCheckResult({
+    required this.status,
+    this.release,
+    this.errorMessage,
+    this.statusCode,
+  });
+
+  final UpdateCheckStatus status;
+  final AppReleaseInfo? release;
+  final String? errorMessage;
+  final int? statusCode;
+
+  bool get isUpdateAvailable =>
+      status == UpdateCheckStatus.updateAvailable && release != null;
+  bool get isUpToDate => status == UpdateCheckStatus.upToDate;
+  bool get hasError => status == UpdateCheckStatus.error;
+}
+
 class SemVer {
   const SemVer({
     required this.major,
@@ -68,6 +89,7 @@ class SemVer {
     required this.patch,
     this.preRelease = '',
     this.build = 0,
+    this.hasBuild = false,
   });
 
   final int major;
@@ -75,6 +97,7 @@ class SemVer {
   final int patch;
   final String preRelease;
   final int build;
+  final bool hasBuild;
 
   static SemVer parse(String raw) {
     final match = RegExp(
@@ -90,21 +113,33 @@ class SemVer {
         throw FormatException('Invalid application version: $raw');
       }
     }
+    final buildGroup = match[5];
     return SemVer(
       major: int.parse(match[1]!),
       minor: int.parse(match[2]!),
       patch: int.parse(match[3]!),
       preRelease: pre,
-      build: int.tryParse(match[5] ?? '') ?? 0,
+      build: buildGroup != null ? int.parse(buildGroup) : 0,
+      hasBuild: buildGroup != null,
     );
   }
 
-  bool isNewerThan(SemVer other) {
+  SemVer withBuildNumber(int buildNumber) => SemVer(
+    major: major,
+    minor: minor,
+    patch: patch,
+    preRelease: preRelease,
+    build: buildNumber,
+    hasBuild: true,
+  );
+
+  bool isNewerThan(SemVer other, {bool compareBuild = true}) {
     if (major != other.major) return major > other.major;
     if (minor != other.minor) return minor > other.minor;
     if (patch != other.patch) return patch > other.patch;
     final preCmp = _comparePreRelease(preRelease, other.preRelease);
     if (preCmp != 0) return preCmp > 0;
+    if (!compareBuild) return false;
     return build > other.build;
   }
 
@@ -176,32 +211,68 @@ class UpdateService {
 
   Future<AppReleaseInfo?> checkForUpdates({
     required String currentVersion,
+    String? currentBuildNumber,
     http.Client? client,
   }) async {
-    final SemVer parsedCurrent;
+    final result = await checkForUpdatesResult(
+      currentVersion: currentVersion,
+      currentBuildNumber: currentBuildNumber,
+      client: client,
+    );
+    return result.release;
+  }
+
+  Future<UpdateCheckResult> checkForUpdatesResult({
+    required String currentVersion,
+    String? currentBuildNumber,
+    http.Client? client,
+  }) async {
+    SemVer parsedCurrent;
     try {
       parsedCurrent = SemVer.parse(currentVersion);
-    } on FormatException {
-      return null;
+    } on FormatException catch (error) {
+      return UpdateCheckResult(
+        status: UpdateCheckStatus.error,
+        errorMessage: error.message,
+      );
+    }
+
+    if (!parsedCurrent.hasBuild && currentBuildNumber != null) {
+      final parsedBuild = int.tryParse(currentBuildNumber.trim());
+      if (parsedBuild != null && parsedBuild >= 0) {
+        parsedCurrent = parsedCurrent.withBuildNumber(parsedBuild);
+      }
     }
 
     final httpClient = client ?? http.Client();
     try {
-      var latest = await _fetchGithubRelease(httpClient);
+      final fetch = await _fetchGithubRelease(httpClient);
+      var latest = fetch.candidate;
       if (latest == null ||
           !SemVer.parse(latest.version).isNewerThan(parsedCurrent)) {
         final fallback = await _fetchPublicManifest(httpClient);
         if (fallback != null &&
             (latest == null ||
-                SemVer.parse(
-                  fallback.version,
-                ).isNewerThan(SemVer.parse(latest.version)))) {
+                SemVer.parse(fallback.version).isNewerThan(SemVer.parse(latest.version)))) {
           latest = fallback;
         }
       }
-      if (latest == null) return null;
+      if (latest == null) {
+        return UpdateCheckResult(
+          status: UpdateCheckStatus.error,
+          errorMessage: fetch.errorMessage ?? 'Unable to fetch latest release',
+          statusCode: fetch.statusCode,
+        );
+      }
 
-      return AppReleaseInfo(
+      // Android PackageInfo.version omits '+build' unless currentBuildNumber
+      // was explicitly provided; ignore remote '+build' in that case so the
+      // current release tag doesn't falsely trigger an infinite self-update loop.
+      final isNewer = SemVer.parse(latest.version).isNewerThan(
+        parsedCurrent,
+        compareBuild: parsedCurrent.hasBuild,
+      );
+      final releaseInfo = AppReleaseInfo(
         tag: latest.tag,
         version: latest.version,
         notes: latest.notes,
@@ -212,7 +283,13 @@ class UpdateService {
         ),
         sizeBytes: latest.sizeBytes,
         publishedAt: latest.publishedAt,
-        isNewer: SemVer.parse(latest.version).isNewerThan(parsedCurrent),
+        isNewer: isNewer,
+      );
+      return UpdateCheckResult(
+        status: isNewer
+            ? UpdateCheckStatus.updateAvailable
+            : UpdateCheckStatus.upToDate,
+        release: releaseInfo,
       );
     } finally {
       if (client == null) {
@@ -221,7 +298,8 @@ class UpdateService {
     }
   }
 
-  Future<_ReleaseCandidate?> _fetchGithubRelease(http.Client client) async {
+  Future<({_ReleaseCandidate? candidate, String? errorMessage, int? statusCode})>
+  _fetchGithubRelease(http.Client client) async {
     try {
       final response = await client
           .get(
@@ -235,12 +313,32 @@ class UpdateService {
             },
           )
           .timeout(const Duration(seconds: 8));
-      if (response.statusCode != 200) return null;
-      return _parseGithubRelease(
-        jsonDecode(response.body) as Map<String, dynamic>,
-      );
-    } catch (_) {
-      return null;
+      if (response.statusCode != 200) {
+        return (
+          candidate: null,
+          errorMessage: 'HTTP ${response.statusCode}',
+          statusCode: response.statusCode,
+        );
+      }
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) {
+        return (
+          candidate: null,
+          errorMessage: 'Invalid release JSON payload',
+          statusCode: response.statusCode,
+        );
+      }
+      final parsed = _parseGithubRelease(decoded);
+      if (parsed == null) {
+        return (
+          candidate: null,
+          errorMessage: 'Missing tag_name in release payload',
+          statusCode: response.statusCode,
+        );
+      }
+      return (candidate: parsed, errorMessage: null, statusCode: 200);
+    } catch (error) {
+      return (candidate: null, errorMessage: '$error', statusCode: null);
     }
   }
 
@@ -262,8 +360,9 @@ class UpdateService {
       final version = SemVer.parse(tag);
       if (version.preRelease.isNotEmpty ||
           version.build != 0 ||
-          tag != 'v$version')
+          tag != 'v$version') {
         return null;
+      }
       final expected =
           'https://github.com/$githubRepo/releases/download/$tag/aperture-grafik.apk';
       if (data['apkDownloadUrl'] != expected) return null;
@@ -276,16 +375,18 @@ class UpdateService {
           asset.statusCode != 302 &&
           asset.statusCode != 301 &&
           asset.statusCode != 307 &&
-          asset.statusCode != 308)
+          asset.statusCode != 308) {
         return null;
+      }
       if (asset.statusCode != 200) {
         final location = asset.headers['location'];
         if (location == null) return null;
         final redirected = Uri.parse(expected).resolve(location);
         _validateDownloadUri(redirected);
         if (redirected.host != 'release-assets.githubusercontent.com' &&
-            redirected.host != 'objects.githubusercontent.com')
+            redirected.host != 'objects.githubusercontent.com') {
           return null;
+        }
       }
       return _ReleaseCandidate(
         tag: tag,
@@ -320,7 +421,7 @@ class UpdateService {
     for (final asset in assets) {
       if (asset is Map<String, dynamic>) {
         final name = (asset['name'] as String? ?? '').toLowerCase();
-        if (name.endsWith('.apk')) {
+        if (name == 'aperture-grafik.apk' || name == 'aperture-grafik-release.apk') {
           apkUrl = asset['browser_download_url'] as String?;
           apkSize = (asset['size'] as num?)?.toInt();
           break;
@@ -328,9 +429,11 @@ class UpdateService {
       }
     }
 
-    if (apkUrl == null || apkUrl.isEmpty) {
-      apkUrl =
-          'https://github.com/$githubRepo/releases/download/$tagName/aperture-grafik.apk';
+    if (apkUrl == null || apkUrl.isEmpty) return null;
+    final expectedBase = 'https://github.com/$githubRepo/releases/download/$tagName/';
+    if (apkUrl != '${expectedBase}aperture-grafik.apk' &&
+        apkUrl != '${expectedBase}aperture-grafik-release.apk') {
+      return null;
     }
 
     final remoteSemver = SemVer.parse(tagName);
@@ -566,18 +669,62 @@ class UpdateService {
         }
       } catch (_) {}
       try {
-        final extCache = await getExternalCacheDirectories();
-        if (extCache != null && extCache.isNotEmpty) {
-          final dir = extCache.first;
-          if (!await dir.exists()) {
-            await dir.create(recursive: true);
+        final extStorage = await getExternalStorageDirectory();
+        if (extStorage != null) {
+          if (!await extStorage.exists()) {
+            await extStorage.create(recursive: true);
           }
-          return '${dir.path}/update_aperture_grafik.apk';
+          return '${extStorage.path}/update_aperture_grafik.apk';
         }
       } catch (_) {}
     }
-    final tempDir = await getTemporaryDirectory();
-    return '${tempDir.path}/update_aperture_grafik.apk';
+    try {
+      final supportDir = await getApplicationSupportDirectory();
+      if (!await supportDir.exists()) {
+        await supportDir.create(recursive: true);
+      }
+      return '${supportDir.path}/update_aperture_grafik.apk';
+    } catch (_) {
+      final tempDir = await getTemporaryDirectory();
+      return '${tempDir.path}/update_aperture_grafik.apk';
+    }
+  }
+
+  Future<void> cleanupDownloadedApk({String? path}) async {
+    final targets = <String>{
+      if (path != null && path.trim().isNotEmpty) path.trim(),
+    };
+    if (targets.isEmpty) {
+      try {
+        targets.add(await getLocalApkPath());
+      } catch (_) {}
+      if (Platform.isAndroid) {
+        try {
+          final extDirs = await getExternalStorageDirectories(
+            type: StorageDirectory.downloads,
+          );
+          if (extDirs != null) {
+            for (final dir in extDirs) {
+              targets.add('${dir.path}/update_aperture_grafik.apk');
+            }
+          }
+        } catch (_) {}
+        try {
+          final extStorage = await getExternalStorageDirectory();
+          if (extStorage != null) {
+            targets.add('${extStorage.path}/update_aperture_grafik.apk');
+          }
+        } catch (_) {}
+      }
+      try {
+        final supportDir = await getApplicationSupportDirectory();
+        targets.add('${supportDir.path}/update_aperture_grafik.apk');
+      } catch (_) {}
+    }
+    for (final candidate in targets) {
+      await _deleteQuietly(File(candidate));
+      await _deleteQuietly(File('$candidate.tmp'));
+    }
   }
 
   Future<bool> openUnknownAppSourcesSettings() async {
