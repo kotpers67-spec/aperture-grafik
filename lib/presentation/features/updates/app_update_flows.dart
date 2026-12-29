@@ -14,7 +14,7 @@ import '../../../domain/update_backup_service.dart';
 import '../../../domain/update_service.dart';
 import '../../shared/app_ui_helpers.dart';
 
-const String _fallbackAppVersion = '0.6.8';
+const String _fallbackAppVersion = '0.6.9';
 
 Future<void> silentCheckUpdates(
   BuildContext context, {
@@ -306,8 +306,8 @@ Future<void> promptUpdate(
     if (!downloaded) {
       throw HttpException(
         strings.isRu
-            ? 'Не удалось скачать APK ни с GitHub, ни с GitLab: $lastDownloadError'
-            : 'Could not download the APK from GitHub or GitLab: $lastDownloadError',
+            ? 'Не удалось скачать APK с GitHub или зеркал релиза: $lastDownloadError'
+            : 'Could not download the APK from GitHub or release mirrors: $lastDownloadError',
       );
     }
 

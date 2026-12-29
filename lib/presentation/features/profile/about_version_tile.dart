@@ -51,6 +51,21 @@ class AboutVersionDialog extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           _ReleaseNotes(
+            version: '0.6.9 (34)',
+            changes: isRussian
+                ? const [
+                    'Онлайн-кабинет AQSI с разделением Офлайн/Онлайн во всех расчётах, отчётах и виджетах.',
+                    'Открытие APK по нажатию на уведомление об обновлении и DST-безопасная лента виджета на 21 день.',
+                    'Блокировка PIN только при реальном сворачивании (paused/hidden), без ложных срабатываний.',
+                  ]
+                : const [
+                    'AQSI online sync with Offline/Online separation across finance, exports and widgets.',
+                    'Tap update notification to install APK and DST-safe 21-day widget strip.',
+                    'PIN locks strictly on pause/hide rather than transient system overlays.',
+                  ],
+          ),
+          const SizedBox(height: 14),
+          _ReleaseNotes(
             version: '0.6.8 (33)',
             changes: isRussian
                 ? const [

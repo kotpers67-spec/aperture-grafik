@@ -9,6 +9,7 @@ import '../../domain/finance_service.dart';
 import '../../domain/models.dart';
 import '../../domain/schedule_service.dart';
 import '../../domain/shift_reminder_target.dart';
+import '../../domain/update_service.dart';
 
 enum PayoutNotificationType {
   eve, // 18:00 on the day before
@@ -69,6 +70,15 @@ class NotificationService {
   static const dayOffActionId = 'shift_day_off_v1';
 
   void _receiveResponse(NotificationResponse response) {
+    final payload = response.payload?.trim();
+    if (payload != null && payload.toLowerCase().endsWith('.apk')) {
+      unawaited(() async {
+        try {
+          await const UpdateService().installApk(payload);
+        } catch (_) {}
+      }());
+      return;
+    }
     final target = ShiftReminderTarget.fromPayload(response.payload);
     if (target == null) return;
     final action = response.actionId;
@@ -968,6 +978,7 @@ class NotificationService {
         title,
         body,
         details,
+        payload: apkPath,
       );
     } catch (_) {}
   }

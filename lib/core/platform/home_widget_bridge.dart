@@ -96,7 +96,7 @@ class HomeWidgetBridge {
       // Build a 21-day rolling window (today..today+20) so the native 7-day strip stays fresh offline.
       final calendarDays = <Map<String, Object>>[];
       for (var offset = 0; offset < 21; offset++) {
-        final day = today.add(Duration(days: offset));
+        final day = DateTime(today.year, today.month, today.day + offset);
         final dayShifts = shiftsForDay(day);
         final (kindStr, isWork) = _calendarKindForDay(
           day: day,

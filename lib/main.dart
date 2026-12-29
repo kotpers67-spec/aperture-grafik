@@ -100,7 +100,7 @@ class _ApertureAppState extends ConsumerState<ApertureApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final data = ref.read(appControllerProvider).asData?.value;
     if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive) {
+        state == AppLifecycleState.hidden) {
       if (data != null &&
           data.settings.onboardingComplete &&
           data.settings.featureModules.securityAndPrivacyEnabled &&
