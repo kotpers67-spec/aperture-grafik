@@ -608,8 +608,8 @@ class Strings {
       ? 'Укажите корректную HTTPS-ссылку с параметром #invite='
       : 'Enter a valid HTTPS URL with #invite=';
   String get aqsiSessionExpiredError => isRu
-      ? 'Сессия AQSI истекла — подключите новую ссылку-приглашение'
-      : 'AQSI session expired — reconnect using a new invite link';
+      ? 'Сессия AQSI истекла — подключите новую ссылку-приглашение или импортируйте JSON из вашего кабинета'
+      : 'AQSI session expired — reconnect using a new invite link or import JSON from your authorized portal';
 
   String get dataSeparationTitle => isRu
       ? 'Разделение данных (Офлайн / Онлайн)'
@@ -621,6 +621,71 @@ class Strings {
       isRu ? 'Только онлайн (AQSI)' : 'Online only (AQSI)';
   String get dataOriginOffline => isRu ? 'Офлайн' : 'Offline';
   String get dataOriginOnline => 'AQSI';
+  String get dataOriginLearned => isRu ? 'Шаблон' : 'Learned';
+
+  // --- Learned JSON Services ("Режим обучения") ---
+  String get learnedSyncTitle => isRu
+      ? 'Режим обучения (другие сервисы)'
+      : 'Learned import (other services)';
+  String get learnedSyncSubtitle => isRu
+      ? 'Настройка HTTPS JSON-шаблонов без отправки ключей AQSI'
+      : 'Custom HTTPS JSON templates without sharing AQSI credentials';
+  String get learnedBannerNote => isRu
+      ? 'Поддерживаются только открытые или авторизованные HTTPS JSON API (до 1 МБ, таймаут 5 с) либо JSON-образец. HTML-страницы и закрытые кабинеты без API не поддерживаются. Локально сохраняется только шаблон сопоставления — без образца, токенов и cookies AQSI.'
+      : 'Only accessible HTTPS JSON APIs (max 1 MiB, 5s timeout) or pasted JSON samples are supported. HTML/closed portals without JSON API are not supported. Only the field mapping template is stored locally — never samples, tokens, or AQSI cookies.';
+  String get learnedSavedTemplatesTitle =>
+      isRu ? 'Сохранённые шаблоны' : 'Saved templates';
+  String get learnedNoTemplatesHint => isRu
+      ? 'Шаблонов пока нет. Загрузите JSON по HTTPS или вставьте образец ниже.'
+      : 'No saved templates yet. Fetch HTTPS JSON or paste a sample below.';
+  String get learnedTemplateEditorTitle =>
+      isRu ? 'Настройка и предпросмотр шаблона' : 'Template setup and preview';
+  String get learnedServiceNameLabel =>
+      isRu ? 'Название сервиса' : 'Service name';
+  String get learnedEndpointLabel => isRu
+      ? 'HTTPS JSON endpoint (необязательно)'
+      : 'HTTPS JSON endpoint (optional)';
+  String get learnedSampleJsonLabel => isRu
+      ? 'JSON-образец (только в памяти, не сохраняется)'
+      : 'JSON sample (in memory only, not saved)';
+  String get learnedFetchSampleBtn =>
+      isRu ? 'Загрузить JSON' : 'Fetch JSON';
+  String get learnedAnalyzeSampleBtn =>
+      isRu ? 'Распознать поля' : 'Detect fields';
+  String get learnedPreviewBtn =>
+      isRu ? 'Проверить предпросмотр' : 'Check preview';
+  String get learnedSaveTemplateBtn =>
+      isRu ? 'Сохранить шаблон' : 'Save template';
+  String get learnedSaveAndImportBtn =>
+      isRu ? 'Сохранить и импортировать' : 'Save & import';
+  String get learnedRowsPathLabel =>
+      isRu ? 'Путь к массиву записей' : 'Array path (rowsPath)';
+  String get learnedDateFieldLabel =>
+      isRu ? 'Поле даты* (YYYY-MM-DD / ДД.ММ.ГГГГ)' : 'Date field* (YYYY-MM-DD / DD.MM.YYYY)';
+  String get learnedStatusFieldLabel =>
+      isRu ? 'Поле статуса (опц.)' : 'Status field (optional)';
+  String get learnedPayFieldLabel =>
+      isRu ? 'Поле суммы (опц.)' : 'Pay field (optional)';
+  String get learnedColleaguesFieldLabel =>
+      isRu ? 'Поле коллег (опц.)' : 'Colleagues field (optional)';
+  String get learnedPayInMinorLabel =>
+      isRu ? 'Сумма в копейках (÷100)' : 'Amount in kopecks (÷100)';
+  String get learnedAutoSyncConsentTitle => isRu
+      ? 'Включить автообновление при запуске?'
+      : 'Enable auto-sync on launch?';
+  String get learnedAutoSyncConsentDesc => isRu
+      ? 'При запуске приложение будет выполнять GET-запрос только к этому HTTPS JSON-адресу (до 5 с, без cookies AQSI, без токенов и переадресаций). Включайте только для доверенного сервиса.'
+      : 'On app launch this will perform a GET request only to this HTTPS JSON endpoint (5s timeout, no AQSI cookies, tokens, or redirects). Enable only for endpoints you trust.';
+  String get learnedAutoSyncConfirm => isRu ? 'Разрешить' : 'Allow';
+  String get learnedDeleteTitle =>
+      isRu ? 'Удалить шаблон импорта?' : 'Delete learned template?';
+  String get learnedDeleteDesc => isRu
+      ? 'Смены AQSI и локальные офлайн-смены останутся нетронутыми. Что сделать со сменами этого шаблона?'
+      : 'AQSI shifts and offline shifts are never touched. What should happen to shifts from this template?';
+  String get learnedDeleteKeepShifts =>
+      isRu ? 'Удалить только шаблон' : 'Delete template only';
+  String get learnedDeleteWithShifts =>
+      isRu ? 'Удалить шаблон и его смены' : 'Delete template & its shifts';
   String get plannedShiftBadge => isRu ? 'План' : 'Planned';
   String get partialShiftBadge => isRu ? 'Частично' : 'Partial';
   String offlineSummaryLine(int count, String formattedSum) => isRu

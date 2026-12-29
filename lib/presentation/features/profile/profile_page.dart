@@ -17,6 +17,7 @@ import '../settings/app_settings_dialogs.dart';
 import '../settings/formula_builder_sheet.dart';
 import '../simulator/what_if_simulator_sheet.dart';
 import '../sync/aqsi_sync_sheet.dart';
+import '../sync/learned_shift_sheet.dart';
 import '../updates/app_update_flows.dart';
 import '../workplaces/workplaces_sheet.dart';
 import 'launcher_and_widgets_section.dart';
@@ -561,6 +562,12 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             title: strings.aqsiSyncTitle,
             subtitle: _aqsiTileSubtitle(data, strings),
             onTap: () => showAqsiSyncSheet(context, ref),
+          ),
+          SettingsTile(
+            icon: Icons.schema_outlined,
+            title: strings.learnedSyncTitle,
+            subtitle: strings.learnedSyncSubtitle,
+            onTap: () => showLearnedShiftSheet(context, ref),
           ),
           SettingsTile(
             icon: Icons.upload_file_outlined,

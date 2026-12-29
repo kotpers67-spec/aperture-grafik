@@ -66,6 +66,8 @@ void main() {
             ),
             findsOneWidget,
           );
+          expect(find.text('0.6.10 (35)'), findsOneWidget);
+          expect(find.text('0.6.9 (34)'), findsOneWidget);
           expect(find.text('6.6 (31)'), findsOneWidget);
           expect(find.text('6.5 (30)'), findsOneWidget);
           expect(tester.takeException(), isNull);

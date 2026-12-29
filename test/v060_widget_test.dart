@@ -1,4 +1,8 @@
+import 'dart:io';
+
 import 'package:aperture_grafik/application/app_controller.dart';
+import 'package:aperture_grafik/core/sync/aqsi_sync_service.dart';
+import 'package:aperture_grafik/core/sync/learned_shift_import.dart';
 import 'package:aperture_grafik/core/theme/app_theme.dart';
 import 'package:aperture_grafik/data/app_repository.dart';
 import 'package:aperture_grafik/domain/models.dart';
@@ -9,11 +13,14 @@ import 'package:aperture_grafik/presentation/features/goals/goals_page.dart';
 import 'package:aperture_grafik/presentation/features/reports/reports_sheet.dart';
 import 'package:aperture_grafik/presentation/features/settings/formula_builder_sheet.dart';
 import 'package:aperture_grafik/presentation/features/shifts/live_shift_timer_card.dart';
+import 'package:aperture_grafik/presentation/features/sync/aqsi_sync_sheet.dart';
+import 'package:aperture_grafik/presentation/features/sync/learned_shift_sheet.dart';
 import 'package:aperture_grafik/presentation/features/workplaces/workplaces_sheet.dart';
 import 'package:aperture_grafik/shared/widgets/craft_selectors.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
@@ -34,6 +41,29 @@ class _InMemoryAppRepository implements AppRepository {
   Future<void> save(AppState state) async {
     _state = state;
   }
+}
+
+class _MemSecretStore implements AqsiSecretStore {
+  final Map<String, String> _values = {};
+  @override
+  Future<String?> read(String key) async => _values[key];
+  @override
+  Future<void> write(String key, String value) async => _values[key] = value;
+  @override
+  Future<void> delete(String key) async => _values.remove(key);
+}
+
+class _MemLearnedStore implements LearnedShiftTemplateStore {
+  @override
+  Directory? get directory => null;
+  @override
+  Future<List<LearnedShiftTemplate>> load() async => const [];
+  @override
+  Future<void> save(LearnedShiftTemplate template) async {}
+  @override
+  Future<void> setAutoSync(String id, bool enabled) async {}
+  @override
+  Future<void> delete(String id) async {}
 }
 
 AppState _sampleState() => AppState.initial().copyWith(
@@ -459,10 +489,19 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
+        FlutterSecureStorage.setMockInitialValues({});
         final data = fullState();
         final repo = _InMemoryAppRepository(data);
         final container = ProviderContainer(
-          overrides: [appRepositoryProvider.overrideWithValue(repo)],
+          overrides: [
+            appRepositoryProvider.overrideWithValue(repo),
+            aqsiSyncServiceProvider.overrideWithValue(
+              AqsiSyncService(secretStore: _MemSecretStore()),
+            ),
+            learnedTemplateStoreProvider.overrideWithValue(
+              _MemLearnedStore(),
+            ),
+          ],
         );
         addTearDown(container.dispose);
 
@@ -574,6 +613,14 @@ void main() {
         await pumpAndOpenSheet(
           'PayoutEditor',
           (ctx, _) => showPayoutEditor(ctx, data: data),
+        );
+        await pumpAndOpenSheet(
+          'AqsiSyncSheet',
+          (ctx, r) => showAqsiSyncSheet(ctx, r),
+        );
+        await pumpAndOpenSheet(
+          'LearnedShiftSheet',
+          (ctx, r) => showLearnedShiftSheet(ctx, r),
         );
       },
     );

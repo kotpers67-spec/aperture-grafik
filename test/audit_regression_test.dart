@@ -394,6 +394,29 @@ void main() {
 
   group('Phase A - UpdateService & UpdateBackupService', () {
     test(
+      'backup inspection counts records without modifying snapshots',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('recovery_inspect_');
+        addTearDown(() => dir.delete(recursive: true));
+        const service = UpdateBackupService();
+        final complete = await service.createBackup(
+          documentsDirectory: dir,
+          contents: _baseState().toBackupJson(),
+        );
+        final before = await complete.readAsString();
+        final invalid = await service.createBackup(
+          documentsDirectory: dir,
+          contents: '{}',
+        );
+        final result = await service.inspectBackups(documentsDirectory: dir);
+        expect(result.length, 2);
+        expect(result.where((s) => s.valid).single.shiftCount, 0);
+        expect(result.where((s) => !s.valid).single.file.path, invalid.path);
+        expect(await complete.readAsString(), before);
+        expect(await invalid.readAsString(), '{}');
+      },
+    );
+    test(
       'checkForUpdatesResult handles Android version without +build and differentiates error vs up-to-date',
       () async {
         const releaseJson = '''
@@ -461,6 +484,35 @@ void main() {
   });
 
   group('Phase B - AppController race serialization, cleanup & AQSI merge', () {
+    test(
+      'show all shifts clears both filters without changing records',
+      () async {
+        final initial = _baseState().copyWith(
+          settings: _baseState().settings.copyWith(
+            activeWorkplaceId: 'test-workplace',
+            dataVisibilityMode: DataVisibilityMode.onlineOnly,
+          ),
+        );
+        final repo = _MemoryAppRepository(initial);
+        FlutterSecureStorage.setMockInitialValues({});
+        final controller = AppController(
+          repo,
+          appLockService: AppLockService(),
+          aqsiSyncService: AqsiSyncService(
+            secretStore: _InMemoryAqsiSecretStore(),
+          ),
+        );
+        addTearDown(controller.dispose);
+        await controller.initialize();
+        expect(await controller.showAllShiftData(), isTrue);
+        expect(repo.current.settings.activeWorkplaceId, isNull);
+        expect(
+          repo.current.settings.dataVisibilityMode,
+          DataVisibilityMode.combined,
+        );
+        expect(repo.current.shifts, initial.shifts);
+      },
+    );
     test(
       'serializes _save vs importBackup and returns bool on save failure',
       () async {

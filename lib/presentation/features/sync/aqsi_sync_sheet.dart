@@ -14,6 +14,7 @@ import '../../../domain/models.dart';
 import '../../../shared/widgets/craft_selectors.dart';
 import '../../../shared/widgets/craft_surface.dart';
 import '../../shared/app_ui_helpers.dart';
+import 'learned_shift_sheet.dart';
 
 const String _allWorkplacesSentinel = '__aqsi_default_workplace__';
 
@@ -81,8 +82,10 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
 
   String _formatLastSync(DateTime? dt, bool isRu) {
     if (dt == null) return isRu ? 'Ещё не синхронизировано' : 'Not synced yet';
-    return DateFormat(isRu ? 'd MMM, HH:mm' : 'MMM d, HH:mm', isRu ? 'ru_RU' : 'en_US')
-        .format(dt);
+    return DateFormat(
+      isRu ? 'd MMM, HH:mm' : 'MMM d, HH:mm',
+      isRu ? 'ru_RU' : 'en_US',
+    ).format(dt);
   }
 
   String _friendlySyncError(Object error, Strings strings) {
@@ -94,16 +97,19 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
     if (error is AqsiSyncException) {
       switch (error.code) {
         case AqsiSyncErrorCode.invalidInviteUrl:
+          return strings.isRu ? 'Введите HTTPS-адрес кабинета или действительное приглашение.' : 'Enter an HTTPS portal address or valid invite.';
         case AqsiSyncErrorCode.invalidInviteKey:
-          return strings.aqsiInvalidInviteError;
+          return strings.isRu
+              ? 'Ссылка недействительна или уже принята. Если сессия осталась в приложении, нажмите «Продолжить сохранённую сессию». Иначе потребуется новое приглашение или импорт JSON из вашего кабинета.'
+              : 'Invite invalid or already accepted. Resume a saved session, or request a new invite / import JSON from your authorized portal.';
         case AqsiSyncErrorCode.invalidJson:
           return strings.isRu
               ? 'Некорректный формат JSON ответа /me'
               : 'Invalid /me JSON payload format';
         case AqsiSyncErrorCode.notConnected:
           return strings.isRu
-              ? 'Активная сессия не найдена. Подключите ссылку-приглашение.'
-              : 'No active session found. Connect with an invite link.';
+              ? 'Для этого адреса нет сохранённой сессии. Подключите новое приглашение или импортируйте JSON из вашего кабинета.'
+              : 'No saved session found for this origin. Connect with a new invite or import JSON from your authorized portal.';
         case AqsiSyncErrorCode.networkError:
           return strings.isRu
               ? 'Нет соединения с сервером AQSI'
@@ -115,7 +121,9 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
           return strings.aqsiSessionExpiredError;
       }
     }
-    return error.toString();
+    return strings.isRu
+        ? 'Не удалось подключиться к AQSI.'
+        : 'Unable to connect to AQSI.';
   }
 
   Future<void> _pasteInviteUrl(Strings strings) async {
@@ -152,8 +160,8 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
 
   Future<void> _connectAndSync(AppState data, Strings strings) async {
     final raw = _inviteCtrl.text.trim();
-    final parsed = AqsiSyncService.tryParseInviteUrl(raw);
-    if (parsed == null) {
+    final parsedOrigin = AqsiSyncService.tryParseConnectionOrigin(raw);
+    if (parsedOrigin == null) {
       setState(() {
         _inlineError = strings.aqsiInvalidInviteError;
         _inlineSuccess = null;
@@ -185,10 +193,46 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
       });
     } catch (error) {
       if (!mounted) return;
+      await _checkSession();
+      if (!mounted) return;
       setState(() {
         _busy = false;
         _inlineError = _friendlySyncError(error, strings);
       });
+      if (error is AqsiSyncException &&
+          error.code == AqsiSyncErrorCode.invalidInviteKey) {
+        final saved = await ref.read(aqsiSyncServiceProvider).loadSession();
+        if (!mounted || saved == null || saved.origin != parsedOrigin) return;
+        final resume = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(
+              strings.isRu
+                  ? 'Продолжить сохранённую сессию?'
+                  : 'Resume saved session?',
+            ),
+            content: Text(
+              strings.isRu
+                  ? 'Приглашение не принято сервером. В приложении есть сессия с этого же адреса. Продолжить именно её, а не создавать новый аккаунт?'
+                  : 'The server rejected the invite. A saved session exists at this origin. Resume that existing account instead?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(strings.isRu ? 'Отмена' : 'Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(strings.isRu ? 'Продолжить' : 'Resume'),
+              ),
+            ],
+          ),
+        );
+        if (resume == true && mounted) {
+          _inviteCtrl.clear();
+          await _syncNow(data, strings);
+        }
+      }
     }
   }
 
@@ -209,6 +253,8 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
             : 'Synced: +${result.addedCount} / updated ${result.updatedCount}';
       });
     } catch (error) {
+      if (!mounted) return;
+      await _checkSession();
       if (!mounted) return;
       setState(() {
         _busy = false;
@@ -370,7 +416,7 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
         ? data.settings.activeWorkplaceId
         : null;
     const finance = FinanceService();
-    final split = finance.splitByOrigin(data, workplaceId: activeWorkplaceId);
+    final split = finance.splitByOrigin(data);
     final mask = '•••• ${data.settings.currency.symbol}';
     final hidden = data.settings.privacyHidden;
 
@@ -381,15 +427,12 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
     final inviteText = _inviteCtrl.text.trim();
     final parsedInvite = inviteText.isEmpty
         ? null
-        : AqsiSyncService.tryParseInviteUrl(inviteText);
+        : AqsiSyncService.tryParseConnectionOrigin(inviteText);
 
     final targetWpId = _effectiveTargetWorkplace(data);
     final targetWpName = targetWpId == null
         ? (strings.isRu ? 'Основной профиль' : 'Main profile')
-        : (data.workplaces
-                  .where((w) => w.id == targetWpId)
-                  .firstOrNull
-                  ?.name ??
+        : (data.workplaces.where((w) => w.id == targetWpId).firstOrNull?.name ??
               (strings.isRu ? 'Основной профиль' : 'Main profile'));
 
     final viewInsets = MediaQuery.viewInsetsOf(context);
@@ -550,7 +593,8 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    data.settings.aqsiStaffName?.isNotEmpty == true
+                                    data.settings.aqsiStaffName?.isNotEmpty ==
+                                            true
                                         ? data.settings.aqsiStaffName!
                                         : strings.aqsiConnectedStatus,
                                     style: Theme.of(context)
@@ -637,7 +681,11 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
                         ),
                         const SizedBox(height: 8),
                         CraftButton(
-                          label: strings.aqsiSyncNow,
+                          label: _hasStoredSession
+                              ? (strings.isRu
+                                    ? 'Продолжить сохранённую сессию'
+                                    : 'Resume saved session')
+                              : strings.aqsiSyncNow,
                           icon: Icons.sync_rounded,
                           expand: true,
                           onPressed: (_busy || !_hasStoredSession)
@@ -697,6 +745,32 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
                               .setDataVisibilityMode(sel.first);
                         },
                       ),
+                      const SizedBox(height: 8),
+                      Text(
+                        strings.isRu
+                            ? 'Счётчики по всем рабочим местам'
+                            : 'Counts across all workplaces',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      if (activeWorkplaceId != null ||
+                          data.settings.dataVisibilityMode !=
+                              DataVisibilityMode.combined)
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            icon: const Icon(Icons.filter_alt_off_outlined),
+                            label: Text(
+                              strings.isRu
+                                  ? 'Показать все смены'
+                                  : 'Show all shifts',
+                            ),
+                            onPressed: _busy
+                                ? null
+                                : () => ref
+                                      .read(appControllerProvider.notifier)
+                                      .showAllShiftData(),
+                          ),
+                        ),
                       const SizedBox(height: 12),
                       Row(
                         children: [
@@ -710,9 +784,7 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
                             child: Text(
                               strings.offlineSummaryLine(
                                 split.offlineCount,
-                                hidden
-                                    ? mask
-                                    : money(data, split.offlineMinor),
+                                hidden ? mask : money(data, split.offlineMinor),
                               ),
                               style: Theme.of(context).textTheme.bodySmall,
                             ),
@@ -732,9 +804,7 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
                             child: Text(
                               strings.onlineSummaryLine(
                                 split.onlineCount,
-                                hidden
-                                    ? mask
-                                    : money(data, split.onlineMinor),
+                                hidden ? mask : money(data, split.onlineMinor),
                               ),
                               style: Theme.of(context).textTheme.bodySmall
                                   ?.copyWith(fontWeight: FontWeight.w600),
@@ -769,8 +839,8 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
                         keyboardType: TextInputType.url,
                         autocorrect: false,
                         decoration: InputDecoration(
-                          labelText: strings.aqsiInviteUrlLabel,
-                          hintText: strings.aqsiInviteUrlHint,
+                          labelText: strings.isRu ? 'Адрес сервиса или приглашение' : 'Portal address or invitation',
+                          hintText: 'https://example.com/',
                           prefixIcon: const Icon(Icons.link_rounded),
                           suffixIcon: IconButton(
                             tooltip: strings.aqsiPasteFromClipboard,
@@ -779,13 +849,16 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
                                 ? null
                                 : () => _pasteInviteUrl(strings),
                           ),
-                          errorText: inviteText.isNotEmpty && parsedInvite == null
+                          errorText:
+                              inviteText.isNotEmpty && parsedInvite == null
                               ? strings.aqsiInvalidInviteError
                               : null,
                         ),
                       ),
                       if (modules.multiWorkplaceEnabled &&
-                          data.workplaces.where((w) => !w.archived).isNotEmpty) ...[
+                          data.workplaces
+                              .where((w) => !w.archived)
+                              .isNotEmpty) ...[
                         const SizedBox(height: 10),
                         CraftCard(
                           onTap: _busy
@@ -912,11 +985,49 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
                     ],
                   ),
                 ),
+                const SizedBox(height: 12),
+                CraftCard(
+                  onTap: _busy
+                      ? null
+                      : () => showLearnedShiftSheet(context, ref),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.schema_outlined,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              strings.learnedSyncTitle,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleSmall
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                            Text(
+                              strings.learnedSyncSubtitle,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(color: scheme.onSurfaceVariant),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.chevron_right_rounded),
+                    ],
+                  ),
+                ),
                 if (isConnected || split.onlineCount > 0) ...[
                   const SizedBox(height: 16),
                   OutlinedButton.icon(
-                    onPressed:
-                        _busy ? null : () => _confirmDisconnect(data, strings),
+                    onPressed: _busy
+                        ? null
+                        : () => _confirmDisconnect(data, strings),
                     icon: Icon(Icons.link_off_rounded, color: scheme.error),
                     label: Text(
                       strings.aqsiDisconnect,

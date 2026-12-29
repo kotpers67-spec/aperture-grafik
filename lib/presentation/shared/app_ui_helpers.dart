@@ -425,10 +425,14 @@ class ShiftOriginBadges extends StatelessWidget {
         if (isOnline || showOfflineBadge)
           CraftPill(
             label: isOnline
-                ? strings.dataOriginOnline
+                ? ((shift.externalId?.startsWith('learned:') ?? false)
+                      ? strings.dataOriginLearned
+                      : strings.dataOriginOnline)
                 : strings.dataOriginOffline,
             icon: isOnline
-                ? Icons.cloud_done_outlined
+                ? ((shift.externalId?.startsWith('learned:') ?? false)
+                      ? Icons.schema_outlined
+                      : Icons.cloud_done_outlined)
                 : Icons.smartphone_outlined,
             color: isOnline
                 ? scheme.primaryContainer

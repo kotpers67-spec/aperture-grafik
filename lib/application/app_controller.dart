@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../core/platform/home_widget_bridge.dart';
 import '../core/security/app_lock_service.dart';
 import '../core/sync/aqsi_sync_service.dart';
+import '../core/sync/learned_shift_import.dart';
 import '../data/app_repository.dart';
 import '../data/sqlite_app_repository.dart';
 import '../domain/finance_service.dart';
@@ -20,6 +21,14 @@ final appRepositoryProvider = Provider<AppRepository>(
 
 final aqsiSyncServiceProvider = Provider<AqsiSyncService>(
   (ref) => AqsiSyncService(),
+);
+
+final learnedTemplateStoreProvider = Provider<LearnedShiftTemplateStore>(
+  (ref) => const LearnedShiftTemplateStore(),
+);
+
+final learnedJsonFetcherProvider = Provider<Future<String> Function(String)>(
+  (ref) => LearnedShiftImporter.fetchJson,
 );
 
 final appSaveErrorProvider = NotifierProvider<AppSaveErrorNotifier, Object?>(
@@ -39,6 +48,8 @@ final appControllerProvider =
         ref.read(appRepositoryProvider),
         onSaveError: ref.read(appSaveErrorProvider.notifier).report,
         aqsiSyncService: ref.read(aqsiSyncServiceProvider),
+        learnedTemplateStore: ref.read(learnedTemplateStoreProvider),
+        learnedJsonFetcher: ref.read(learnedJsonFetcherProvider),
       ),
     );
 
@@ -50,8 +61,13 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     this.onSaveError = _ignoreSaveError,
     AqsiSyncService? aqsiSyncService,
     AppLockService? appLockService,
+    LearnedShiftTemplateStore? learnedTemplateStore,
+    Future<String> Function(String endpoint)? learnedJsonFetcher,
   }) : _aqsiSyncService = aqsiSyncService ?? AqsiSyncService(),
        _appLockService = appLockService ?? AppLockService.instance,
+       _learnedStore =
+           learnedTemplateStore ?? const LearnedShiftTemplateStore(),
+       _learnedFetcher = learnedJsonFetcher ?? LearnedShiftImporter.fetchJson,
        super(const AsyncValue.loading()) {
     initialize();
   }
@@ -60,12 +76,27 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
   final void Function(Object?) onSaveError;
   final AqsiSyncService _aqsiSyncService;
   final AppLockService _appLockService;
+  final LearnedShiftTemplateStore _learnedStore;
+  final Future<String> Function(String endpoint) _learnedFetcher;
   final _uuid = const Uuid();
   final _finance = const FinanceService();
   Future<void> _saveTail = Future<void>.value();
+  Future<void> _autoSyncLearnedDone = Future<void>.value();
   AppState? _lastPersistedState;
   int _barrierVersion = 0;
   int _aqsiGeneration = 0;
+  final Map<String, int> _learnedEpochs = {};
+
+  Future<void> waitForLearnedAutoSync() async {
+    await _saveTail;
+    await _autoSyncLearnedDone;
+  }
+
+  int _learnedEpochFor(String sourceId) => _learnedEpochs[sourceId] ?? 0;
+
+  void bumpLearnedEpoch(String sourceId) {
+    _learnedEpochs[sourceId] = _learnedEpochFor(sourceId) + 1;
+  }
 
   Future<T> _enqueue<T>(Future<T> Function() action) {
     final completer = Completer<T>();
@@ -92,6 +123,8 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
         _lastPersistedState = safeLoaded;
         state = AsyncValue.data(safeLoaded);
         unawaited(HomeWidgetBridge.updateFromState(safeLoaded));
+        _autoSyncLearnedDone = _autoSyncLearnedOnLaunch();
+        unawaited(_autoSyncLearnedDone);
         if (safeLoaded.settings.featureModules.expensesEnabled &&
             safeLoaded.settings.featureModules.recurringExpensesEnabled &&
             safeLoaded.recurringExpenses.isNotEmpty) {
@@ -106,6 +139,52 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
         state = AsyncValue.error(error, stackTrace);
       }
     });
+  }
+
+  Future<void> _autoSyncLearnedOnLaunch() async {
+    try {
+      final templates = await _learnedStore.load();
+      for (final template in templates.where(
+        (t) => t.autoSync && t.endpoint.isNotEmpty,
+      )) {
+        if (!mounted || !state.hasValue) return;
+        final startEpoch = _learnedEpochFor(template.id);
+        try {
+          final raw = await _learnedFetcher(template.endpoint);
+          if (!mounted ||
+              !state.hasValue ||
+              _learnedEpochFor(template.id) != startEpoch) {
+            continue;
+          }
+          final freshTemplates = await _learnedStore.load();
+          final currentTemplate = freshTemplates
+              .where((t) => t.id == template.id)
+              .firstOrNull;
+          if (currentTemplate == null || !currentTemplate.autoSync) {
+            continue;
+          }
+          final preview = LearnedShiftImporter.preview(raw, currentTemplate);
+          await importLearnedShiftData(
+            preview,
+            currentTemplate.id,
+            workplaceId: currentTemplate.workplaceId,
+          );
+        } catch (_) {
+          // Unavailable/changed mapping must never erase data or stop offline use.
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _clearWorkplaceFromLearnedTemplates(String workplaceId) async {
+    try {
+      final templates = await _learnedStore.load();
+      for (final template in templates) {
+        if (template.workplaceId == workplaceId) {
+          await _learnedStore.save(template.copyWith(clearWorkplaceId: true));
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _autoSyncAqsiOnLaunch() async {
@@ -259,15 +338,17 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
   Future<bool> updateSettings(AppSettings settings) {
     if (!mounted || !state.hasValue) return Future<bool>.value(false);
     final optimisticCurrent = state.requireValue;
-    final optimisticNext = _buildUpdatedSettingsState(optimisticCurrent, settings);
+    final optimisticNext = _buildUpdatedSettingsState(
+      optimisticCurrent,
+      settings,
+    );
     onSaveError(null);
     state = AsyncValue.data(optimisticNext);
 
     return _enqueue(() async {
       if (!mounted) return false;
       var effectiveSettings = settings;
-      if (effectiveSettings.appLockEnabled &&
-          !await _appLockService.hasPin()) {
+      if (effectiveSettings.appLockEnabled && !await _appLockService.hasPin()) {
         effectiveSettings = effectiveSettings.copyWith(appLockEnabled: false);
       }
       if (!mounted) return false;
@@ -307,10 +388,7 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     final now = DateTime.now();
     final restoredShifts = current.shifts.map((shift) {
       if (shift.manualEarningsMinor != null) return shift;
-      final payment = _finance.paymentForWorkplace(
-        current,
-        shift.workplaceId,
-      );
+      final payment = _finance.paymentForWorkplace(current, shift.workplaceId);
       return shift.copyWith(
         earningsMinor: _finance.earnings(
           revenueMinor: payment.trackRevenue ? shift.revenueMinor : 0,
@@ -331,7 +409,10 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
         clearAdaptiveEarningsOriginal: true,
       );
     }).toList();
-    return current.copyWith(settings: effectiveSettings, shifts: restoredShifts);
+    return current.copyWith(
+      settings: effectiveSettings,
+      shifts: restoredShifts,
+    );
   }
 
   Future<bool> updateFeatureModules(FeatureModules modules) {
@@ -426,8 +507,8 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     });
   }
 
-  Future<bool> deleteWorkplace(String id) {
-    return _mutateAndSave((current) {
+  Future<bool> deleteWorkplace(String id) async {
+    final saved = await _mutateAndSave((current) {
       var nextSettings = current.settings;
       if (nextSettings.activeWorkplaceId == id) {
         nextSettings = nextSettings.copyWith(clearActiveWorkplaceId: true);
@@ -446,6 +527,10 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
             .toList(),
       );
     });
+    if (saved) {
+      unawaited(_clearWorkplaceFromLearnedTemplates(id));
+    }
+    return saved;
   }
 
   Future<bool> saveGoal({
@@ -461,7 +546,9 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
           ? -1
           : current.goals.indexWhere((g) => g.id == id);
       if (id != null && existingIndex == -1) return null;
-      final existing = existingIndex == -1 ? null : current.goals[existingIndex];
+      final existing = existingIndex == -1
+          ? null
+          : current.goals[existingIndex];
       final now = DateTime.now();
       final goal = FinancialGoal(
         id: id ?? _uuid.v4(),
@@ -544,14 +631,23 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
       final time = now ?? DateTime.now();
       if (!target.canResolve(current, time)) return null;
       final shift = Shift(
-        id: _uuid.v4(), date: target.date, kind: ShiftKind.dayOff,
-        actualStart: target.date, actualEnd: target.date,
-        colleagueIds: const [], revenueMinor: 0, earningsMinor: 0,
-        comment: '', workplaceId: target.workplaceId,
-        createdAt: time, updatedAt: time,
+        id: _uuid.v4(),
+        date: target.date,
+        kind: ShiftKind.dayOff,
+        actualStart: target.date,
+        actualEnd: target.date,
+        colleagueIds: const [],
+        revenueMinor: 0,
+        earningsMinor: 0,
+        comment: '',
+        workplaceId: target.workplaceId,
+        createdAt: time,
+        updatedAt: time,
       );
-      return current.copyWith(shifts: [...current.shifts, shift]
-        ..sort((a,b) => b.date.compareTo(a.date)));
+      return current.copyWith(
+        shifts: [...current.shifts, shift]
+          ..sort((a, b) => b.date.compareTo(a.date)),
+      );
     });
   }
 
@@ -585,14 +681,19 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
       if (id != null && existing == null) return null;
       final now = DateTime.now();
       if (reminderTarget != null &&
-          (id != null || date != reminderTarget.date ||
-           !reminderTarget.canResolve(current, now) ||
-           (workplaceId != null && workplaceId != reminderTarget.workplaceId))) {
+          (id != null ||
+              date != reminderTarget.date ||
+              !reminderTarget.canResolve(current, now) ||
+              (workplaceId != null &&
+                  workplaceId != reminderTarget.workplaceId))) {
         return null;
       }
       final effectiveWorkplaceId = reminderTarget != null
-        ? reminderTarget.workplaceId
-        : _effectiveWorkplaceId(current, workplaceId ?? existing?.workplaceId);
+          ? reminderTarget.workplaceId
+          : _effectiveWorkplaceId(
+              current,
+              workplaceId ?? existing?.workplaceId,
+            );
       final payment = _finance.paymentForWorkplace(
         current,
         effectiveWorkplaceId,
@@ -757,10 +858,7 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
         current.expenses,
         remainingShifts: remainingShifts,
       );
-      return current.copyWith(
-        shifts: remainingShifts,
-        expenses: nextExpenses,
-      );
+      return current.copyWith(shifts: remainingShifts, expenses: nextExpenses);
     });
   }
 
@@ -881,8 +979,9 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
       if (payout.kind == PayoutKind.advance) {
         if (payment.advanceMode == AdvanceCalculationMode.percent) {
           final share = payment.advancePercent / 100;
-          impliedTotalMinor =
-              share <= 0 ? 0 : (actualAmountMinor / share).round();
+          impliedTotalMinor = share <= 0
+              ? 0
+              : (actualAmountMinor / share).round();
         } else {
           impliedTotalMinor = actualAmountMinor;
         }
@@ -915,7 +1014,8 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
         if (targetIncludedTotal <= 0) return 0;
         final totalWeight = included.fold<int>(
           0,
-          (sum, s) => sum + (s.adaptiveEarningsOriginalMinor ?? s.earningsMinor),
+          (sum, s) =>
+              sum + (s.adaptiveEarningsOriginalMinor ?? s.earningsMinor),
         );
         final updatedIncluded = included.map((s) {
           final weight = s.adaptiveEarningsOriginalMinor ?? s.earningsMinor;
@@ -1022,8 +1122,7 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
         });
         final baseDailyTotal = included.fold<int>(0, (sum, s) {
           final sp = _finance.paymentForWorkplace(current, s.workplaceId);
-          return sum +
-              (sp.dailyRateMinor * shiftMultiplier(s, sp)).round();
+          return sum + (sp.dailyRateMinor * shiftMultiplier(s, sp)).round();
         });
         final baseHourlyTotal = included.fold<int>(0, (sum, s) {
           final sp = _finance.paymentForWorkplace(current, s.workplaceId);
@@ -1091,8 +1190,8 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
       final updatedIncluded = included.map((s) {
         final sp = _finance.paymentForWorkplace(current, s.workplaceId);
         final rev = shiftRevenueShare(s);
-        final baseForShift =
-            (reconciledPeriodRate * shiftMultiplier(s, sp)).round();
+        final baseForShift = (reconciledPeriodRate * shiftMultiplier(s, sp))
+            .round();
         final nextEarnings = baseForShift + rev + shiftExtrasMinor(s);
         // The entered payout is the source of truth for the reconciled rate;
         // do not cap it at the ordinary configured daily rate.
@@ -1128,7 +1227,9 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
   }
 
   Future<void> importBackup(String source) async {
-    final normalized = source.startsWith('\uFEFF') ? source.substring(1) : source;
+    final normalized = source.startsWith('\uFEFF')
+        ? source.substring(1)
+        : source;
     final decoded = jsonDecode(normalized);
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('Backup must contain an object.');
@@ -1221,7 +1322,8 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
       final now = DateTime.now();
       final ActiveShiftTimer updated;
       if (timer.isPaused) {
-        final extraPause = timer.pausedAt != null && now.isAfter(timer.pausedAt!)
+        final extraPause =
+            timer.pausedAt != null && now.isAfter(timer.pausedAt!)
             ? now.difference(timer.pausedAt!).inSeconds
             : 0;
         updated = timer.copyWith(
@@ -1316,7 +1418,11 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     List<Expense> existingExpenses, {
     List<Shift>? remainingShifts,
   }) {
-    final shiftDate = DateTime(shift.date.year, shift.date.month, shift.date.day);
+    final shiftDate = DateTime(
+      shift.date.year,
+      shift.date.month,
+      shift.date.day,
+    );
     final shiftSuffix = '_shift_${shift.id}';
     final y = shiftDate.year.toString().padLeft(4, '0');
     final m = shiftDate.month.toString().padLeft(2, '0');
@@ -1355,7 +1461,11 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
         current.recurringExpenses.isEmpty) {
       return existingExpenses;
     }
-    final shiftDate = DateTime(shift.date.year, shift.date.month, shift.date.day);
+    final shiftDate = DateTime(
+      shift.date.year,
+      shift.date.month,
+      shift.date.day,
+    );
     final added = <Expense>[];
     for (final rule in current.recurringExpenses) {
       if (!rule.enabled ||
@@ -1372,7 +1482,8 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
           existingExpenses.any(
             (e) =>
                 e.id == expenseId ||
-                (e.id == legacyId && e.workplaceId == (shift.workplaceId ?? rule.workplaceId)),
+                (e.id == legacyId &&
+                    e.workplaceId == (shift.workplaceId ?? rule.workplaceId)),
           ) ||
           added.any((e) => e.id == expenseId);
       if (exists) continue;
@@ -1428,7 +1539,8 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
         final targetDate = DateTime(now.year, now.month, targetDay);
         if (targetDate.isAfter(today)) continue;
         final expenseId = _monthlyExpenseId(rule.id, targetDate);
-        final exists = current.expenses.any((e) => e.id == expenseId) ||
+        final exists =
+            current.expenses.any((e) => e.id == expenseId) ||
             added.any((e) => e.id == expenseId);
         if (exists) continue;
         added.add(
@@ -1486,10 +1598,8 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
       );
-      final updated = [
-        ...current.expenses.where((e) => e.id != item.id),
-        item,
-      ]..sort((a, b) => b.date.compareTo(a.date));
+      final updated = [...current.expenses.where((e) => e.id != item.id), item]
+        ..sort((a, b) => b.date.compareTo(a.date));
       return current.copyWith(expenses: updated);
     });
   }
@@ -1503,6 +1613,122 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
   }
 
   // --- AQSI Online Sync & Offline/Online Separation ---
+
+  /// Explicitly imported JSON for a learned template never changes AQSI credentials,
+  /// settings or other sources and never removes a shift from another source.
+  Future<bool> importLearnedShiftData(
+    AqsiMePayload payload,
+    String sourceId, {
+    String? workplaceId,
+  }) {
+    if (!RegExp(r'^[0-9a-f-]{36}$').hasMatch(sourceId)) {
+      return Future.value(false);
+    }
+    return _mutateAndSave((current) {
+      final resolvedWp = current.settings.featureModules.multiWorkplaceEnabled
+          ? workplaceId
+          : null;
+      if (resolvedWp != null &&
+          !current.workplaces.any((w) => w.id == resolvedWp)) {
+        return null;
+      }
+      return _aqsiSyncService
+          .mergePayloadIntoState(
+            current,
+            payload,
+            workplaceId: resolvedWp,
+            learnedSourceId: sourceId,
+          )
+          .state;
+    });
+  }
+
+  /// Synchronizes a saved learned template manually from its HTTPS endpoint or
+  /// an explicit in-memory JSON string, preserving all AQSI and offline shifts.
+  Future<AqsiSyncResult> syncLearnedTemplate(
+    LearnedShiftTemplate template, {
+    String? manualRawJson,
+  }) async {
+    template.validate();
+    if (!mounted || !state.hasValue) {
+      throw const LearnedImportException(
+        LearnedImportErrorCode.invalidTemplate,
+        'App state is not loaded',
+      );
+    }
+    final startEpoch = _learnedEpochFor(template.id);
+    final raw = manualRawJson ?? await _learnedFetcher(template.endpoint);
+    final payload = LearnedShiftImporter.preview(raw, template);
+
+    return _enqueue(() async {
+      if (!mounted ||
+          !state.hasValue ||
+          _learnedEpochFor(template.id) != startEpoch) {
+        throw const LearnedImportException(
+          LearnedImportErrorCode.invalidTemplate,
+          'Template was updated or removed while syncing',
+        );
+      }
+      final current = state.requireValue;
+      final resolvedWp = current.settings.featureModules.multiWorkplaceEnabled
+          ? template.workplaceId
+          : null;
+      if (resolvedWp != null &&
+          !current.workplaces.any((w) => w.id == resolvedWp)) {
+        throw const LearnedImportException(
+          LearnedImportErrorCode.invalidTemplate,
+          'Bound workplace no longer exists',
+        );
+      }
+      final result = _aqsiSyncService.mergePayloadIntoState(
+        current,
+        payload,
+        workplaceId: resolvedWp,
+        learnedSourceId: template.id,
+      );
+      _barrierVersion++;
+      final persisted = await _persistSnapshot(result.state, previous: current);
+      if (!persisted) {
+        throw StateError('Failed to save learned shifts.');
+      }
+      return result;
+    });
+  }
+
+  /// Deletes a saved learned template and optionally removes ONLY shifts tagged
+  /// with `learned:<sourceId>:`, leaving AQSI, other templates, and offline data intact.
+  Future<bool> deleteLearnedTemplate(
+    String sourceId, {
+    bool removeShifts = false,
+  }) async {
+    if (!RegExp(r'^[0-9a-f-]{36}$').hasMatch(sourceId)) {
+      return false;
+    }
+    bumpLearnedEpoch(sourceId);
+    await _learnedStore.delete(sourceId);
+    if (!removeShifts) return true;
+    final prefix = 'learned:$sourceId:';
+    return _mutateAndSave((current) {
+      final remaining = current.shifts
+          .where(
+            (s) =>
+                !(s.origin == DataOrigin.online &&
+                    (s.externalId?.startsWith(prefix) ?? false)),
+          )
+          .toList();
+      final hasOnlineLeft = remaining.any((s) => s.origin == DataOrigin.online);
+      final nextVis =
+          (!hasOnlineLeft &&
+              current.settings.dataVisibilityMode ==
+                  DataVisibilityMode.onlineOnly)
+          ? DataVisibilityMode.combined
+          : current.settings.dataVisibilityMode;
+      return current.copyWith(
+        shifts: List<Shift>.unmodifiable(remaining),
+        settings: current.settings.copyWith(dataVisibilityMode: nextVis),
+      );
+    });
+  }
 
   Future<AqsiSyncResult> connectAqsiInvite(
     String rawInput, {
@@ -1529,7 +1755,7 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
 
     // Perform HTTP accept/fetch OUTSIDE the persistence queue so slow networks
     // never stall user shift/payout saves.
-    final creds = await _aqsiSyncService.acceptInvite(rawInput);
+    final creds = await _aqsiSyncService.acceptOrReuseInvite(rawInput);
     final payload = await _aqsiSyncService.fetchMe();
     return _commitAqsiPayload(
       payload: payload,
@@ -1627,6 +1853,17 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
       _barrierVersion++;
       return _persistSnapshot(next, previous: current);
     });
+  }
+
+  Future<bool> showAllShiftData() {
+    return _mutateAndSave(
+      (current) => current.copyWith(
+        settings: current.settings.copyWith(
+          dataVisibilityMode: DataVisibilityMode.combined,
+          clearActiveWorkplaceId: true,
+        ),
+      ),
+    );
   }
 
   Future<bool> setDataVisibilityMode(DataVisibilityMode mode) {

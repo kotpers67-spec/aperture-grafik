@@ -14,7 +14,7 @@ import '../../../domain/update_backup_service.dart';
 import '../../../domain/update_service.dart';
 import '../../shared/app_ui_helpers.dart';
 
-const String _fallbackAppVersion = '0.6.9';
+const String _fallbackAppVersion = '0.6.10';
 
 Future<void> silentCheckUpdates(
   BuildContext context, {

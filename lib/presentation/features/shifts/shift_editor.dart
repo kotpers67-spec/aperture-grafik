@@ -400,7 +400,10 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Icon(
-                      Icons.cloud_done_outlined,
+                      (widget.existing!.externalId?.startsWith('learned:') ??
+                              false)
+                          ? Icons.schema_outlined
+                          : Icons.cloud_done_outlined,
                       size: 18,
                       color: scheme.onSecondaryContainer,
                     ),
@@ -414,7 +417,13 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
                             runSpacing: 4,
                             children: [
                               CraftPill(
-                                label: strings.dataOriginOnline,
+                                label:
+                                    (widget.existing!.externalId?.startsWith(
+                                          'learned:',
+                                        ) ??
+                                        false)
+                                    ? strings.dataOriginLearned
+                                    : strings.dataOriginOnline,
                                 color: scheme.primary,
                                 foregroundColor: scheme.onPrimary,
                               ),
@@ -428,9 +437,16 @@ class _ShiftEditorState extends ConsumerState<_ShiftEditor> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            strings.isRu
-                                ? 'Синхронизировано из AQSI. Локальное изменение сохранится до следующего обновления из кабинета.'
-                                : 'Synced from AQSI. Local edits stay until the next online sync overwrites this shift.',
+                            (widget.existing!.externalId?.startsWith(
+                                      'learned:',
+                                    ) ??
+                                    false)
+                                ? (strings.isRu
+                                      ? 'Импортировано через «Режим обучения». Локальное изменение сохранится до следующего импорта.'
+                                      : 'Imported via Learned JSON template. Local edits stay until the next sync.')
+                                : (strings.isRu
+                                      ? 'Синхронизировано из AQSI. Локальное изменение сохранится до следующего обновления из кабинета.'
+                                      : 'Synced from AQSI. Local edits stay until the next online sync overwrites this shift.'),
                             style: Theme.of(context).textTheme.bodySmall
                                 ?.copyWith(color: scheme.onSecondaryContainer),
                           ),

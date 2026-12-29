@@ -13,6 +13,7 @@ import '../../../application/app_controller.dart';
 import '../../../core/formatting/currency_formatter.dart';
 import '../../../core/l10n/strings.dart';
 import '../../../domain/models.dart';
+import '../../../domain/update_backup_service.dart';
 import '../../../shared/widgets/craft_selectors.dart';
 import '../../../shared/widgets/craft_surface.dart';
 import '../../shared/app_ui_helpers.dart';
@@ -122,7 +123,6 @@ Future<void> showRatingDialog(
                         minimumSize: const Size.fromHeight(46),
                       ),
                     ),
-
                   ],
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
@@ -587,9 +587,9 @@ Future<void> editScheduleDialog(
   if (result != null) {
     final saved = await controller.updateSchedule(result);
     if (!saved && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(strings.saveFailedError)),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(strings.saveFailedError)));
     }
   }
 }
@@ -605,7 +605,9 @@ double? _parseDialogNonNegativeDouble(String raw, {double emptyDefault = 0.0}) {
 String _formatDialogDouble(double value) {
   if (!value.isFinite) return '0';
   if (value == value.roundToDouble()) return '${value.round()}';
-  return value.toStringAsFixed(value * 10 == (value * 10).roundToDouble() ? 1 : 2);
+  return value.toStringAsFixed(
+    value * 10 == (value * 10).roundToDouble() ? 1 : 2,
+  );
 }
 
 Future<void> editPaymentDialog(
@@ -704,7 +706,10 @@ Future<void> editPaymentDialog(
       pricesAreNet: pricesAreNet,
       advanceDay: (parsedAdvDay ?? data.payment.advanceDay).clamp(1, 31),
       salaryDay: (parsedSalDay ?? data.payment.salaryDay).clamp(1, 31),
-      advancePercent: (parsedAdvPct ?? data.payment.advancePercent).clamp(0, 100),
+      advancePercent: (parsedAdvPct ?? data.payment.advancePercent).clamp(
+        0,
+        100,
+      ),
       advanceMode: advanceMode,
       fixedAdvanceMinor: parsedFixedAdv != null
           ? (parsedFixedAdv * 100).round()
@@ -722,7 +727,8 @@ Future<void> editPaymentDialog(
       holidayMultiplier: (parsedHolMult ?? data.payment.holidayMultiplier)
           .clamp(1.0, 5.0),
       customFormula: customFormula,
-      clearCustomFormula: customFormula == null || customFormula!.trim().isEmpty,
+      clearCustomFormula:
+          customFormula == null || customFormula!.trim().isEmpty,
       revenueTiers: revenueTiers,
     );
   }
@@ -771,7 +777,10 @@ Future<void> editPaymentDialog(
                 contentPadding: EdgeInsets.zero,
                 title: Text(
                   strings.trackRevenueLabel,
-                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                  ),
                 ),
                 subtitle: Text(
                   strings.trackRevenueSubtitle,
@@ -811,7 +820,9 @@ Future<void> editPaymentDialog(
                   salaryMode == SalaryCalculationMode.combined) ...[
                 TextField(
                   controller: rate,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                   decoration: InputDecoration(
                     labelText: strings.isRu ? 'Оклад за смену' : 'Shift rate',
                     suffixText: currency.symbol,
@@ -823,10 +834,13 @@ Future<void> editPaymentDialog(
                   salaryMode == SalaryCalculationMode.combined) ...[
                 TextField(
                   controller: hourlyRate,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                   decoration: InputDecoration(
                     labelText: strings.hourlyRateLabel,
-                    suffixText: '${currency.symbol}/${strings.isRu ? "ч" : "h"}',
+                    suffixText:
+                        '${currency.symbol}/${strings.isRu ? "ч" : "h"}',
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -834,9 +848,13 @@ Future<void> editPaymentDialog(
               if (trackRevenue) ...[
                 TextField(
                   controller: percent,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                   decoration: InputDecoration(
-                    labelText: strings.isRu ? 'Процент от выручки' : 'Revenue percent',
+                    labelText: strings.isRu
+                        ? 'Процент от выручки'
+                        : 'Revenue percent',
                     suffixText: '%',
                   ),
                 ),
@@ -846,7 +864,10 @@ Future<void> editPaymentDialog(
                 contentPadding: EdgeInsets.zero,
                 title: Text(
                   strings.pricesAreNetLabel,
-                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                  ),
                 ),
                 subtitle: Text(
                   pricesAreNet
@@ -1019,8 +1040,9 @@ Future<void> editPaymentDialog(
                     keyboardType: TextInputType.number,
                     onChanged: (_) => setDialogState(() {}),
                     decoration: InputDecoration(
-                      labelText:
-                          strings.isRu ? 'Аванс от заработка' : 'Advance share',
+                      labelText: strings.isRu
+                          ? 'Аванс от заработка'
+                          : 'Advance share',
                       suffixText: '%',
                       helperText: strings.isRu
                           ? 'Зарплата автоматически: ${(100 - (int.tryParse(advancePercent.text.trim()) ?? data.payment.advancePercent).clamp(0, 100))}%'
@@ -1050,8 +1072,9 @@ Future<void> editPaymentDialog(
                   keyboardType: TextInputType.number,
                   decoration: InputDecoration(
                     labelText: strings.advanceDayLabel,
-                    helperText:
-                        strings.isRu ? 'Число месяца (1–31)' : 'Day of month (1–31)',
+                    helperText: strings.isRu
+                        ? 'Число месяца (1–31)'
+                        : 'Day of month (1–31)',
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -1060,8 +1083,9 @@ Future<void> editPaymentDialog(
                   keyboardType: TextInputType.number,
                   decoration: InputDecoration(
                     labelText: strings.salaryDayLabel,
-                    helperText:
-                        strings.isRu ? 'Число месяца (1–31)' : 'Day of month (1–31)',
+                    helperText: strings.isRu
+                        ? 'Число месяца (1–31)'
+                        : 'Day of month (1–31)',
                   ),
                 ),
               ] else if (payoutCycle == PayoutCycle.monthly) ...[
@@ -1071,8 +1095,9 @@ Future<void> editPaymentDialog(
                   keyboardType: TextInputType.number,
                   decoration: InputDecoration(
                     labelText: strings.salaryDayLabel,
-                    helperText:
-                        strings.isRu ? 'Число месяца (1–31)' : 'Day of month (1–31)',
+                    helperText: strings.isRu
+                        ? 'Число месяца (1–31)'
+                        : 'Day of month (1–31)',
                   ),
                 ),
               ] else if (payoutCycle == PayoutCycle.weekly) ...[
@@ -1127,9 +1152,9 @@ Future<void> editPaymentDialog(
           FilledButton(
             onPressed: () {
               void showErr(String msg) {
-                ScaffoldMessenger.of(dialogCtx).showSnackBar(
-                  SnackBar(content: Text(msg)),
-                );
+                ScaffoldMessenger.of(
+                  dialogCtx,
+                ).showSnackBar(SnackBar(content: Text(msg)));
               }
 
               final parsedDaily = _parseDialogNonNegativeDouble(rate.text);
@@ -1272,9 +1297,9 @@ Future<void> editPaymentDialog(
   if (result != null) {
     final saved = await controller.updatePayment(result);
     if (!saved && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(strings.saveFailedError)),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(strings.saveFailedError)));
     }
   }
 }
@@ -1471,20 +1496,121 @@ Future<void> exportBackup(
 }
 
 Future<void> showAutomaticBackupInfo(BuildContext context, bool ru) async {
+  final summaries = getApplicationDocumentsDirectory().then(
+    (dir) =>
+        const UpdateBackupService().inspectBackups(documentsDirectory: dir),
+  );
   await showDialog<void>(
     context: context,
     builder: (dialogContext) => AlertDialog(
       icon: const Icon(Icons.backup_outlined),
-      title: Text(ru ? 'Автокопия перед обновлением' : 'Automatic backup'),
-      content: Text(
-        ru
-            ? 'Перед запуском установки приложение автоматически сохраняет полный JSON-файл во внутреннюю папку данных. Если создать копию не удастся, установка обновления не начнётся. Хранятся 8 последних копий.'
-            : 'Before opening the installer, the app saves a full JSON file in its local app data. If saving fails, installation will not start. The 8 latest copies are kept.',
+      title: Text(ru ? 'Автокопии перед обновлением' : 'Pre-update backups'),
+      scrollable: true,
+      content: FutureBuilder<List<LocalBackupSummary>>(
+        future: summaries,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (snapshot.hasError) {
+            return Text(
+              ru
+                  ? 'Не удалось прочитать список копий.'
+                  : 'Could not read backups.',
+            );
+          }
+          final items = snapshot.data ?? const <LocalBackupSummary>[];
+          if (items.isEmpty) {
+            return Text(
+              ru
+                  ? 'Автокопий нет. Они создаются только при обновлении через приложение, а не при ручной установке APK.'
+                  : 'No backups. They are created by the in-app updater, not by manual APK installation.',
+            );
+          }
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                ru
+                    ? 'Просмотр и экспорт не изменяют текущие данные. JSON не зашифрован. Перед импортом проверьте число смен.'
+                    : 'Viewing or exporting does not modify current data. JSON is unencrypted. Check shift counts before importing.',
+              ),
+              const SizedBox(height: 12),
+              for (final item in items)
+                Card(
+                  child: ListTile(
+                    title: Text(
+                      item.savedAt.year == 1970
+                          ? (ru ? 'Дата неизвестна' : 'Unknown date')
+                          : DateFormat(
+                              'dd.MM.yyyy HH:mm',
+                            ).format(item.savedAt.toLocal()),
+                    ),
+                    subtitle: Text(
+                      item.valid
+                          ? (ru
+                                ? 'Смен: ${item.shiftCount} · выплат: ${item.payoutCount}'
+                                : 'Shifts: ${item.shiftCount} · payouts: ${item.payoutCount}')
+                          : (ru
+                                ? 'Повреждённая копия (сохранена)'
+                                : 'Unreadable backup (preserved)'),
+                    ),
+                    trailing: IconButton(
+                      tooltip: ru ? 'Экспорт копии' : 'Export backup',
+                      icon: const Icon(Icons.share_outlined),
+                      onPressed: () async {
+                        final ok = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: Text(ru ? 'Экспорт JSON' : 'Export JSON'),
+                            content: Text(
+                              ru
+                                  ? 'Файл содержит личные данные и не зашифрован. Сохраняйте его только в своём хранилище.'
+                                  : 'The file contains private data and is unencrypted. Store it privately.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(ctx, false),
+                                child: Text(ru ? 'Отмена' : 'Cancel'),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.pop(ctx, true),
+                                child: Text(ru ? 'Экспорт' : 'Export'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (ok != true || !context.mounted) return;
+                        try {
+                          await SharePlus.instance.share(
+                            ShareParams(files: [XFile(item.file.path)]),
+                          );
+                        } catch (_) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  ru
+                                      ? 'Не удалось экспортировать копию.'
+                                      : 'Could not export backup.',
+                                ),
+                              ),
+                            );
+                          }
+                        }
+                      },
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(dialogContext),
-          child: Text(ru ? 'Понятно' : 'Got it'),
+          child: Text(ru ? 'Закрыть' : 'Close'),
         ),
       ],
     ),
@@ -1583,11 +1709,7 @@ Future<void> selectCurrency(
         CraftOptionItem<Currency>(
           value: c,
           title: '${c.symbol} · ${isRu ? c.labelRu : c.labelEn}',
-          subtitle: formatMoneyMinor(
-            150000,
-            currency: c,
-            isRussian: isRu,
-          ),
+          subtitle: formatMoneyMinor(150000, currency: c, isRussian: isRu),
           badge: c.code,
           icon: Icons.currency_exchange_rounded,
         ),
@@ -1627,7 +1749,9 @@ Future<void> selectWidgetPrivacyMode(
       ),
       CraftOptionItem<WidgetPrivacyMode>(
         value: WidgetPrivacyMode.scheduleOnly,
-        title: isRu ? 'Только расписание (без денег)' : 'Schedule only (no money)',
+        title: isRu
+            ? 'Только расписание (без денег)'
+            : 'Schedule only (no money)',
         subtitle: isRu
             ? 'Показывает только дату и время ближайшей смены'
             : 'Shows only next shift date and time',

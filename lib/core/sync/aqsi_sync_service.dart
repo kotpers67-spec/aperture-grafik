@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
@@ -46,11 +47,7 @@ enum AqsiSyncErrorCode {
 }
 
 class AqsiSyncException implements Exception {
-  const AqsiSyncException(
-    this.code,
-    this.message, {
-    this.statusCode,
-  });
+  const AqsiSyncException(this.code, this.message, {this.statusCode});
 
   final AqsiSyncErrorCode code;
   final String message;
@@ -68,10 +65,7 @@ class AqsiSessionExpiredException extends AqsiSyncException {
 }
 
 class AqsiInviteLink {
-  const AqsiInviteLink({
-    required this.origin,
-    required this.inviteKey,
-  });
+  const AqsiInviteLink({required this.origin, required this.inviteKey});
 
   final String origin;
   final String inviteKey;
@@ -82,11 +76,13 @@ class AqsiSessionCredentials {
     required this.origin,
     required this.cookies,
     required this.tabProof,
+    this.inviteFingerprint,
   });
 
   final String origin;
   final Map<String, String> cookies;
   final String tabProof;
+  final String? inviteFingerprint;
 
   String get cookieHeader =>
       cookies.entries.map((entry) => '${entry.key}=${entry.value}').join('; ');
@@ -95,6 +91,7 @@ class AqsiSessionCredentials {
     'origin': origin,
     'cookies': cookies,
     'tab': tabProof,
+    if (inviteFingerprint != null) 'invite_fingerprint': inviteFingerprint,
   };
 
   static AqsiSessionCredentials? fromJson(Map<String, dynamic> json) {
@@ -120,6 +117,9 @@ class AqsiSessionCredentials {
         origin: normalizedOrigin,
         cookies: Map<String, String>.unmodifiable(cookies),
         tabProof: rawTab,
+        inviteFingerprint: json['invite_fingerprint'] is String
+            ? json['invite_fingerprint'] as String
+            : null,
       );
     } on AqsiSyncException {
       return null;
@@ -345,6 +345,29 @@ class AqsiSyncService {
     }
   }
 
+  /// Only a plain HTTPS origin; reject hidden credentials or arbitrary paths.
+  static String? tryParsePortalOrigin(String raw) {
+    try {
+      final trimmed = raw.trim();
+      if (trimmed.contains('?') || trimmed.contains('#')) {
+        return null;
+      }
+      final uri = Uri.parse(trimmed);
+      if ((uri.path.isNotEmpty && uri.path != '/') ||
+          uri.hasQuery ||
+          uri.hasFragment ||
+          uri.userInfo.isNotEmpty) {
+        return null;
+      }
+      return normalizeOrigin(trimmed);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String? tryParseConnectionOrigin(String raw) =>
+      tryParseInviteUrl(raw)?.origin ?? tryParsePortalOrigin(raw);
+
   static bool looksLikeMeJson(String raw) => raw.trimLeft().startsWith('{');
 
   static AqsiMePayload parseMeJson(String raw) {
@@ -396,8 +419,9 @@ class AqsiSyncService {
     final profile = AqsiStaffProfile(
       name: meMap['name']?.toString().trim() ?? '',
       role: meMap['role']?.toString().trim() ?? '',
-      initials:
-          (rawInitials != null && rawInitials.isNotEmpty) ? rawInitials : null,
+      initials: (rawInitials != null && rawInitials.isNotEmpty)
+          ? rawInitials
+          : null,
     );
 
     final months = List<String>.unmodifiable(
@@ -416,9 +440,11 @@ class AqsiSyncService {
       if (parsedDate == null || status.isEmpty) continue;
 
       final onDuty = List<String>.unmodifiable(
-        (map['onDuty'] as List<dynamic>? ?? const <dynamic>[])
-            .map((e) => e?.toString().trim() ?? '')
-            .where((e) => e.isNotEmpty),
+        (map['onDuty'] is List ? map['onDuty'] as List : const [])
+            .map((e) => e is String ? e : (e is Map ? (e['name'] ?? e['fullName'] ?? e['displayName']) : null))
+            .whereType<String>()
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty && e.length <= 120),
       );
 
       days.add(
@@ -478,7 +504,9 @@ class AqsiSyncService {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return null;
-      return AqsiSessionCredentials.fromJson(Map<String, dynamic>.from(decoded));
+      return AqsiSessionCredentials.fromJson(
+        Map<String, dynamic>.from(decoded),
+      );
     } catch (_) {
       return null;
     }
@@ -493,6 +521,32 @@ class AqsiSyncService {
 
   Future<void> _clearSession() async {
     await _secretStore.delete(_sessionStorageKey);
+  }
+
+  static String _fingerprint(AqsiInviteLink link) => sha256
+      .convert(utf8.encode('${link.origin}\n${link.inviteKey}'))
+      .toString();
+
+  /// Reuse only the authenticated session for this exact previously accepted URL.
+  /// Legacy sessions are resumed separately by an explicit user action.
+  Future<AqsiSessionCredentials> acceptOrReuseInvite(
+    String rawInviteUrl,
+  ) async {
+    final origin = tryParsePortalOrigin(rawInviteUrl);
+    if (origin != null) {
+      final stored = await loadSession();
+      if (stored != null && stored.origin == origin) return stored;
+      throw const AqsiSyncException(AqsiSyncErrorCode.notConnected,
+        'This portal has no saved authenticated session. Connect using a new invite.');
+    }
+    final link = parseInviteUrl(rawInviteUrl);
+    final existing = await loadSession();
+    if (existing != null &&
+        existing.origin == link.origin &&
+        existing.inviteFingerprint == _fingerprint(link)) {
+      return existing;
+    }
+    return acceptInvite(rawInviteUrl);
   }
 
   /// Authenticates an explicit invite URL via `POST <origin>/accept`.
@@ -513,7 +567,7 @@ class AqsiSyncService {
     if (response.statusCode == 401 ||
         response.statusCode == 403 ||
         response.statusCode == 404 ||
-        response.statusCode == 410) {
+        response.statusCode == 409 || response.statusCode == 410) {
       throw AqsiSyncException(
         AqsiSyncErrorCode.invalidInviteKey,
         'Invite link is invalid, expired, or already used.',
@@ -542,6 +596,7 @@ class AqsiSyncService {
       origin: link.origin,
       cookies: Map<String, String>.unmodifiable(cookies),
       tabProof: tabProof,
+      inviteFingerprint: _fingerprint(link),
     );
     await _saveSession(credentials);
     return credentials;
@@ -602,6 +657,7 @@ class AqsiSyncService {
       origin: current.origin,
       cookies: Map<String, String>.unmodifiable(updatedCookies),
       tabProof: updatedTab,
+      inviteFingerprint: current.inviteFingerprint,
     );
     await _saveSession(refreshed);
     return refreshed;
@@ -681,7 +737,7 @@ class AqsiSyncService {
     AppState currentState, {
     String? workplaceId,
   }) async {
-    final creds = await acceptInvite(rawInviteUrl);
+    final creds = await acceptOrReuseInvite(rawInviteUrl);
     final payload = await fetchMe();
     return mergePayloadIntoState(
       currentState,
@@ -697,7 +753,8 @@ class AqsiSyncService {
     String? workplaceId,
   }) async {
     final creds = await loadSession();
-    final targetWorkplaceId = workplaceId ?? currentState.settings.aqsiWorkplaceId;
+    final targetWorkplaceId =
+        workplaceId ?? currentState.settings.aqsiWorkplaceId;
     final payload = await fetchMe();
     return mergePayloadIntoState(
       currentState,
@@ -730,6 +787,7 @@ class AqsiSyncService {
     String? originUrl,
     bool? enableOnlineSync,
     DateTime? syncAt,
+    String? learnedSourceId,
   }) {
     final now = syncAt ?? _clock();
     final isRu = state.settings.language == AppLanguage.russian;
@@ -744,6 +802,37 @@ class AqsiSyncService {
       }
     }
 
+    final colleagues = [...state.colleagues];
+    String nameKey(String value) =>
+        value.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+    String tokenSignature(String normalized) {
+      final parts = normalized
+          .split(' ')
+          .where((p) => p.isNotEmpty)
+          .toList()
+        ..sort();
+      return parts.length >= 2 ? parts.join(' ') : '';
+    }
+
+    final knownNames = <String, String>{};
+    for (final c in colleagues) {
+      knownNames.putIfAbsent(nameKey(c.name), () => c.id);
+    }
+    final rawSelfName = payload.me.name.trim().isNotEmpty
+        ? payload.me.name
+        : (learnedSourceId == null ? (state.settings.aqsiStaffName ?? '') : '');
+    final selfName = nameKey(rawSelfName);
+    final selfTokenSig = selfName.isNotEmpty ? tokenSignature(selfName) : '';
+    final rawInitials = payload.me.initials;
+    final selfInitials = rawInitials != null ? nameKey(rawInitials) : '';
+    const palette = <int>[
+      0xFF2F80ED,
+      0xFF0EA5E9,
+      0xFF10B981,
+      0xFFF59E0B,
+      0xFFEC4899,
+      0xFF8B5CF6,
+    ];
     final upsertedByExtId = <String, Shift>{};
     var addedCount = 0;
     var updatedCount = 0;
@@ -752,7 +841,9 @@ class AqsiSyncService {
       final kind = day.toShiftKind();
       if (kind == null) continue;
 
-      final extId = buildExternalId(day.dateIso, workplaceId: workplaceId);
+      final extId = learnedSourceId == null
+          ? buildExternalId(day.dateIso, workplaceId: workplaceId)
+          : 'learned:$learnedSourceId:${day.dateIso}:${workplaceId ?? 'main'}';
       final existing = existingOnlineByExtId[extId];
       if (existing != null) {
         updatedCount++;
@@ -787,8 +878,9 @@ class AqsiSyncService {
           (day.factor100 != null && day.factor100! > 0 && day.factor100! != 100)
           ? day.factor100! / 100.0
           : null;
-      final int? customDailyRateMinor =
-          (baseMinor != null && baseMinor > 0) ? baseMinor : null;
+      final int? customDailyRateMinor = (baseMinor != null && baseMinor > 0)
+          ? baseMinor
+          : null;
 
       final DateTime actualStart;
       final DateTime actualEnd;
@@ -804,9 +896,42 @@ class AqsiSyncService {
         day,
         isRussian: isRu,
         rateMultiplier: rateMultiplier,
+        isLearned: learnedSourceId != null,
       );
 
       final trips = (day.trips != null && day.trips! >= 0) ? day.trips : null;
+
+      final colleagueIds = <String>{...?existing?.colleagueIds};
+      if (kind.isWorking && !day.planned) {
+        for (final rawName in day.onDuty) {
+          final name = rawName.trim().replaceAll(RegExp(r'\s+'), ' ');
+          final key = nameKey(name);
+          if (key.isEmpty ||
+              name.length > 120 ||
+              RegExp(r'^[-–—.?]+$').hasMatch(name) ||
+              key == selfName ||
+              (selfTokenSig.isNotEmpty &&
+                  tokenSignature(key) == selfTokenSig) ||
+              (selfInitials.length >= 3 && key == selfInitials)) {
+            continue;
+          }
+          var id = knownNames[key];
+          if (id == null) {
+            id = 'imported-colleague-${sha256.convert(utf8.encode(key))}';
+            knownNames[key] = id;
+            colleagues.add(
+              Colleague(
+                id: id,
+                name: name,
+                colorValue: palette[colleagues.length % palette.length],
+                createdAt: now,
+                updatedAt: now,
+              ),
+            );
+          }
+          colleagueIds.add(id);
+        }
+      }
 
       upsertedByExtId[extId] = Shift(
         id: existing?.id ?? extId,
@@ -814,7 +939,7 @@ class AqsiSyncService {
         kind: kind,
         actualStart: actualStart,
         actualEnd: actualEnd,
-        colleagueIds: existing?.colleagueIds ?? const [],
+        colleagueIds: List<String>.unmodifiable(colleagueIds),
         revenueMinor: existing?.revenueMinor ?? 0,
         earningsMinor: earningsMinor,
         comment: comment,
@@ -848,7 +973,8 @@ class AqsiSyncService {
         continue;
       }
 
-      if (coveredMonths.isNotEmpty &&
+      if (learnedSourceId == null && coveredMonths.isNotEmpty &&
+          (extId == null || extId.startsWith('aqsi:')) &&
           existing.workplaceId == workplaceId &&
           coveredMonths.contains(_formatMonthIso(existing.date))) {
         removedCount++;
@@ -890,7 +1016,8 @@ class AqsiSyncService {
     );
 
     final updatedState = state.copyWith(
-      settings: updatedSettings,
+      settings: learnedSourceId == null ? updatedSettings : state.settings,
+      colleagues: List<Colleague>.unmodifiable(colleagues),
       shifts: List<Shift>.unmodifiable(mergedShifts),
     );
 
@@ -908,13 +1035,10 @@ class AqsiSyncService {
     );
   }
 
-  List<Shift> removeOnlineShifts(
-    List<Shift> shifts, {
-    String? workplaceId,
-  }) {
+  List<Shift> removeOnlineShifts(List<Shift> shifts, {String? workplaceId}) {
     return List<Shift>.unmodifiable(
       shifts.where((s) {
-        if (s.origin != DataOrigin.online) return true;
+        if (s.origin != DataOrigin.online || (s.externalId?.startsWith('learned:') ?? false)) return true;
         if (workplaceId != null && s.workplaceId != workplaceId) return true;
         return false;
       }),
@@ -1167,10 +1291,15 @@ class AqsiSyncService {
     AqsiDayEntry day, {
     required bool isRussian,
     required double? rateMultiplier,
+    bool isLearned = false,
   }) {
     final parts = <String>[];
     if (day.planned) {
-      parts.add(isRussian ? 'План (AQSI)' : 'Planned (AQSI)');
+      parts.add(
+        isLearned
+            ? (isRussian ? 'План' : 'Planned')
+            : (isRussian ? 'План (AQSI)' : 'Planned (AQSI)'),
+      );
     }
     if (day.partial) {
       parts.add(isRussian ? 'Неполная смена' : 'Partial shift');

@@ -3,6 +3,23 @@ import 'dart:io';
 
 import 'package:path/path.dart' as path;
 
+import 'models.dart';
+
+class LocalBackupSummary {
+  const LocalBackupSummary({
+    required this.file,
+    required this.savedAt,
+    required this.shiftCount,
+    required this.payoutCount,
+  });
+
+  final File file;
+  final DateTime savedAt;
+  final int? shiftCount;
+  final int? payoutCount;
+  bool get valid => shiftCount != null && payoutCount != null;
+}
+
 /// Keeps durable local JSON snapshots before handing an app update to Android.
 class UpdateBackupService {
   const UpdateBackupService({this.maxBackups = 8});
@@ -104,8 +121,52 @@ class UpdateBackupService {
         backups.add(entry);
       }
     }
-    backups.sort((a, b) => path.basename(b.path).compareTo(path.basename(a.path)));
+    backups.sort(
+      (a, b) => path.basename(b.path).compareTo(path.basename(a.path)),
+    );
     return backups;
+  }
+
+  /// Inspect only; never replace the local database or delete an unreadable copy.
+  Future<List<LocalBackupSummary>> inspectBackups({
+    required Directory documentsDirectory,
+  }) async {
+    final files = await listBackups(documentsDirectory: documentsDirectory);
+    final result = <LocalBackupSummary>[];
+    for (final file in files) {
+      DateTime savedAt = DateTime.fromMillisecondsSinceEpoch(0);
+      int? shifts;
+      int? payouts;
+      try {
+        savedAt = (await file.stat()).modified;
+        final contents = await restoreBackup(file);
+        final normalized = contents.startsWith('\uFEFF')
+            ? contents.substring(1)
+            : contents;
+        final raw = jsonDecode(normalized) as Map<String, dynamic>;
+        if (raw['shifts'] is! List || raw['payouts'] is! List) {
+          throw const FormatException('Missing backup records');
+        }
+        final state = AppState.fromJson(raw);
+        if (state.shifts.length != (raw['shifts'] as List).length ||
+            state.payouts.length != (raw['payouts'] as List).length) {
+          throw const FormatException('Invalid backup records');
+        }
+        shifts = state.shifts.length;
+        payouts = state.payouts.length;
+      } catch (_) {
+        // Keep damaged backups visible and exportable without touching them.
+      }
+      result.add(
+        LocalBackupSummary(
+          file: file,
+          savedAt: savedAt,
+          shiftCount: shifts,
+          payoutCount: payouts,
+        ),
+      );
+    }
+    return result;
   }
 
   /// Reads and validates a backup JSON file before restoring it.
@@ -129,7 +190,9 @@ class UpdateBackupService {
         backups.add(entry);
       }
     }
-    backups.sort((a, b) => path.basename(b.path).compareTo(path.basename(a.path)));
+    backups.sort(
+      (a, b) => path.basename(b.path).compareTo(path.basename(a.path)),
+    );
     for (final file in backups.skip(maxBackups)) {
       try {
         await file.delete();

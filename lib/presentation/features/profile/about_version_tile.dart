@@ -51,6 +51,21 @@ class AboutVersionDialog extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           _ReleaseNotes(
+            version: '0.6.10 (35)',
+            changes: isRussian
+                ? const [
+                    'Продолжение сессии AQSI по обычному HTTPS-адресу без повторного /accept и импорт коллег onDuty без дублей.',
+                    '«Режим обучения» для других HTTPS JSON-сервисов: подбор полей, предпросмотр, шаблоны по точкам и добровольное автообновление.',
+                    'Общий счётчик смен по точкам, сброс двух фильтров и безопасный просмотр/экспорт автокопий.',
+                  ]
+                : const [
+                    'Same-origin AQSI session resume without repeating /accept and normalized onDuty coworker import without duplicates.',
+                    'Learned JSON import mode for other HTTPS services: field suggestions, preview, multi-template workplace binding, and opt-in auto-sync.',
+                    'Global workplace shift counters, atomic filter reset, and safe preview/export of local backups.',
+                  ],
+          ),
+          const SizedBox(height: 14),
+          _ReleaseNotes(
             version: '0.6.9 (34)',
             changes: isRussian
                 ? const [
