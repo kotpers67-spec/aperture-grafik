@@ -883,7 +883,7 @@ void main() {
         await controller.initialize();
 
         const invite =
-            'https://aqsi.example.com/#invite=MbzYtd1GskWbx8ZBYuNJY8c9sqbICmSbjxAFXVFPDgk';
+            'https://aqsi.example.com/#invite=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ';
         final result = await controller.connectAqsiInvite(invite);
         expect(result.addedCount, 2);
         final afterConnect = controller.state.requireValue;

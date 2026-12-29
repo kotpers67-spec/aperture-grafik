@@ -1745,7 +1745,7 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     final requestedWp = _resolveAqsiWorkplaceId(initialSnapshot, workplaceId);
 
     if (AqsiSyncService.looksLikeMeJson(rawInput)) {
-      final payload = AqsiSyncService.parseMeJson(rawInput);
+      final payload = AqsiSyncService.parseBrowserImportJson(rawInput);
       return _commitAqsiPayload(
         payload: payload,
         workplaceId: requestedWp,
@@ -1781,7 +1781,7 @@ class AppController extends StateNotifier<AsyncValue<AppState>> {
     );
 
     if (manualJson != null && manualJson.trim().isNotEmpty) {
-      final payload = AqsiSyncService.parseMeJson(manualJson);
+      final payload = AqsiSyncService.parseBrowserImportJson(manualJson);
       return _commitAqsiPayload(
         payload: payload,
         workplaceId: requestedWp,

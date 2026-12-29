@@ -396,6 +396,55 @@ class AqsiSyncService {
     return parseMeMap(Map<String, dynamic>.from(decoded));
   }
 
+  /// A browser export is a partial snapshot: never delete dates not included.
+  /// Only explicit, valid, unique calendar rows may reach the merge.
+  static AqsiMePayload parseBrowserImportJson(String raw) {
+    if (utf8.encode(raw).length > 1024 * 1024) {
+      throw const AqsiSyncException(
+        AqsiSyncErrorCode.invalidJson,
+        'JSON exceeds 1 MiB.',
+      );
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic> || decoded['days'] is! List) {
+        throw const FormatException('Invalid browser export');
+      }
+      final rows = decoded['days'] as List;
+      if (rows.isEmpty || rows.length > 3660) {
+        throw const FormatException('Invalid row count');
+      }
+      if (rows.any(
+        (row) =>
+            row is! Map ||
+            (row['pay'] != null && _numOrNull(row['pay']) == null),
+      )) {
+        throw const FormatException('Invalid amount');
+      }
+      final payload = parseMeMap({
+        ...decoded,
+        'months': <String>[],
+        'corrections': <dynamic>[],
+      });
+      final seen = <String>{};
+      if (payload.days.length != rows.length ||
+          payload.days.any(
+            (d) =>
+                d.toShiftKind() == null ||
+                !seen.add(d.dateIso) ||
+                (d.pay != null && (!d.pay!.isFinite || d.pay! < 0)),
+          )) {
+        throw const FormatException('Invalid calendar row');
+      }
+      return payload;
+    } catch (_) {
+      throw const AqsiSyncException(
+        AqsiSyncErrorCode.invalidJson,
+        'Invalid or incomplete browser export.',
+      );
+    }
+  }
+
   static AqsiMePayload parseMeMap(Map<String, dynamic> json) {
     final daysRaw = json['days'];
     if (daysRaw is! List) {
@@ -441,7 +490,13 @@ class AqsiSyncService {
 
       final onDuty = List<String>.unmodifiable(
         (map['onDuty'] is List ? map['onDuty'] as List : const [])
-            .map((e) => e is String ? e : (e is Map ? (e['name'] ?? e['fullName'] ?? e['displayName']) : null))
+            .map(
+              (e) => e is String
+                  ? e
+                  : (e is Map
+                        ? (e['name'] ?? e['fullName'] ?? e['displayName'])
+                        : null),
+            )
             .whereType<String>()
             .map((e) => e.trim())
             .where((e) => e.isNotEmpty && e.length <= 120),
@@ -536,8 +591,10 @@ class AqsiSyncService {
     if (origin != null) {
       final stored = await loadSession();
       if (stored != null && stored.origin == origin) return stored;
-      throw const AqsiSyncException(AqsiSyncErrorCode.notConnected,
-        'This portal has no saved authenticated session. Connect using a new invite.');
+      throw const AqsiSyncException(
+        AqsiSyncErrorCode.notConnected,
+        'This portal has no saved authenticated session. Connect using a new invite.',
+      );
     }
     final link = parseInviteUrl(rawInviteUrl);
     final existing = await loadSession();
@@ -567,7 +624,8 @@ class AqsiSyncService {
     if (response.statusCode == 401 ||
         response.statusCode == 403 ||
         response.statusCode == 404 ||
-        response.statusCode == 409 || response.statusCode == 410) {
+        response.statusCode == 409 ||
+        response.statusCode == 410) {
       throw AqsiSyncException(
         AqsiSyncErrorCode.invalidInviteKey,
         'Invite link is invalid, expired, or already used.',
@@ -806,10 +864,7 @@ class AqsiSyncService {
     String nameKey(String value) =>
         value.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
     String tokenSignature(String normalized) {
-      final parts = normalized
-          .split(' ')
-          .where((p) => p.isNotEmpty)
-          .toList()
+      final parts = normalized.split(' ').where((p) => p.isNotEmpty).toList()
         ..sort();
       return parts.length >= 2 ? parts.join(' ') : '';
     }
@@ -973,7 +1028,8 @@ class AqsiSyncService {
         continue;
       }
 
-      if (learnedSourceId == null && coveredMonths.isNotEmpty &&
+      if (learnedSourceId == null &&
+          coveredMonths.isNotEmpty &&
           (extId == null || extId.startsWith('aqsi:')) &&
           existing.workplaceId == workplaceId &&
           coveredMonths.contains(_formatMonthIso(existing.date))) {
@@ -1038,7 +1094,10 @@ class AqsiSyncService {
   List<Shift> removeOnlineShifts(List<Shift> shifts, {String? workplaceId}) {
     return List<Shift>.unmodifiable(
       shifts.where((s) {
-        if (s.origin != DataOrigin.online || (s.externalId?.startsWith('learned:') ?? false)) return true;
+        if (s.origin != DataOrigin.online ||
+            (s.externalId?.startsWith('learned:') ?? false)) {
+          return true;
+        }
         if (workplaceId != null && s.workplaceId != workplaceId) return true;
         return false;
       }),

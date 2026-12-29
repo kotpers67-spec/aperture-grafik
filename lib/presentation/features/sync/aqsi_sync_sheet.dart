@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -97,7 +101,9 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
     if (error is AqsiSyncException) {
       switch (error.code) {
         case AqsiSyncErrorCode.invalidInviteUrl:
-          return strings.isRu ? 'Введите HTTPS-адрес кабинета или действительное приглашение.' : 'Enter an HTTPS portal address or valid invite.';
+          return strings.isRu
+              ? 'Введите HTTPS-адрес кабинета или действительное приглашение.'
+              : 'Enter an HTTPS portal address or valid invite.';
         case AqsiSyncErrorCode.invalidInviteKey:
           return strings.isRu
               ? 'Ссылка недействительна или уже принята. Если сессия осталась в приложении, нажмите «Продолжить сохранённую сессию». Иначе потребуется новое приглашение или импорт JSON из вашего кабинета.'
@@ -156,6 +162,59 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
     }
     _manualJsonCtrl.text = text;
     _manualJsonCtrl.selection = TextSelection.collapsed(offset: text.length);
+  }
+
+  Future<void> _openPortal(AppState data, Strings strings) async {
+    final origin =
+        AqsiSyncService.tryParsePortalOrigin(_inviteCtrl.text.trim()) ??
+        AqsiSyncService.tryParsePortalOrigin(data.settings.aqsiOriginUrl ?? '');
+    if (origin == null) return;
+    try {
+      if (await launchUrl(
+        Uri.parse(origin),
+        mode: LaunchMode.externalApplication,
+      )) {
+        return;
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    setState(
+      () => _inlineError = strings.isRu
+          ? 'Не удалось открыть браузер'
+          : 'Could not open browser',
+    );
+  }
+
+  Future<void> _chooseJsonFile(AppState data, Strings strings) async {
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['json'],
+        withReadStream: true,
+      );
+      if (!mounted || picked == null || picked.files.isEmpty) return;
+      final file = picked.files.single;
+      if (file.size > 1024 * 1024 || file.readStream == null) {
+        throw const FormatException('Invalid file size');
+      }
+      final bytes = <int>[];
+      await for (final chunk in file.readStream!) {
+        if (bytes.length + chunk.length > 1024 * 1024) {
+          throw const FormatException('Invalid file size');
+        }
+        bytes.addAll(chunk);
+      }
+      if (!mounted) return;
+      _manualJsonCtrl.text = utf8.decode(bytes);
+      await _importManualJson(data, strings);
+    } catch (_) {
+      if (!mounted) return;
+      setState(
+        () => _inlineError = strings.isRu
+            ? 'Не удалось прочитать JSON (максимум 1 МБ)'
+            : 'Could not read JSON (1 MiB maximum)',
+      );
+    }
   }
 
   Future<void> _connectAndSync(AppState data, Strings strings) async {
@@ -273,6 +332,60 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
       });
       return;
     }
+    AqsiMePayload preview;
+    try {
+      preview = AqsiSyncService.parseBrowserImportJson(raw);
+    } catch (_) {
+      setState(
+        () => _inlineError = strings.isRu
+            ? 'Некорректный JSON или неполные записи'
+            : 'Invalid JSON or incomplete records',
+      );
+      return;
+    }
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(strings.isRu ? 'Проверка импорта' : 'Review import'),
+        content: SizedBox(
+          width: double.maxFinite,
+          height: MediaQuery.sizeOf(ctx).height * 0.48,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              Text(
+                strings.isRu
+                    ? 'Записей: ${preview.days.length}. Офлайн-смены и отсутствующие в файле даты не удаляются. Проверьте даты, статус и начисления.'
+                    : '${preview.days.length} records. Offline shifts and dates absent from the file are preserved. Review dates, statuses and pay.',
+              ),
+              const SizedBox(height: 8),
+              for (final day in preview.days)
+                ListTile(
+                  dense: true,
+                  title: Text(day.dateIso),
+                  subtitle: Text(
+                    '${day.status}${day.planned ? " · plan" : ""}',
+                  ),
+                  trailing: Text(
+                    day.pay == null ? '—' : day.pay!.toStringAsFixed(2),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(strings.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(strings.isRu ? 'Импортировать' : 'Import'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || approved != true) return;
     setState(() {
       _busy = true;
       _inlineError = null;
@@ -839,7 +952,9 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
                         keyboardType: TextInputType.url,
                         autocorrect: false,
                         decoration: InputDecoration(
-                          labelText: strings.isRu ? 'Адрес сервиса или приглашение' : 'Portal address or invitation',
+                          labelText: strings.isRu
+                              ? 'Адрес сервиса или приглашение'
+                              : 'Portal address or invitation',
                           hintText: 'https://example.com/',
                           prefixIcon: const Icon(Icons.link_rounded),
                           suffixIcon: IconButton(
@@ -911,6 +1026,42 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
                       ),
                     ],
                   ),
+                ),
+                const SizedBox(height: 12),
+
+                // External browser uses the user's normal browser session, not copied credentials.
+                if (AqsiSyncService.tryParsePortalOrigin(inviteText) != null ||
+                    AqsiSyncService.tryParsePortalOrigin(
+                          data.settings.aqsiOriginUrl ?? '',
+                        ) !=
+                        null) ...[
+                  CraftButton(
+                    label: strings.isRu
+                        ? 'Открыть кабинет в браузере'
+                        : 'Open portal in browser',
+                    icon: Icons.open_in_browser_rounded,
+                    secondary: true,
+                    expand: true,
+                    onPressed: _busy ? null : () => _openPortal(data, strings),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    strings.isRu
+                        ? 'Вход в браузере не переносится в приложение. Импортируйте JSON из своего кабинета.'
+                        : 'Browser sign-in stays in the browser. Import JSON exported from your own account.',
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                CraftButton(
+                  label: strings.isRu
+                      ? 'Импорт JSON из файла'
+                      : 'Import JSON file',
+                  icon: Icons.file_open_rounded,
+                  expand: true,
+                  secondary: true,
+                  onPressed: _busy
+                      ? null
+                      : () => _chooseJsonFile(data, strings),
                 ),
                 const SizedBox(height: 12),
 
@@ -992,10 +1143,7 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
                       : () => showLearnedShiftSheet(context, ref),
                   child: Row(
                     children: [
-                      Icon(
-                        Icons.schema_outlined,
-                        color: scheme.primary,
-                      ),
+                      Icon(Icons.schema_outlined, color: scheme.primary),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(
@@ -1003,16 +1151,12 @@ class _AqsiSyncSheetState extends ConsumerState<_AqsiSyncSheet> {
                           children: [
                             Text(
                               strings.learnedSyncTitle,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleSmall
+                              style: Theme.of(context).textTheme.titleSmall
                                   ?.copyWith(fontWeight: FontWeight.w700),
                             ),
                             Text(
                               strings.learnedSyncSubtitle,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .bodySmall
+                              style: Theme.of(context).textTheme.bodySmall
                                   ?.copyWith(color: scheme.onSurfaceVariant),
                             ),
                           ],

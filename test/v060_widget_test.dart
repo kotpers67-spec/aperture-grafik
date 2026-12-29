@@ -141,27 +141,28 @@ void main() {
                       const SizedBox(height: 16),
                       FilledButton(
                         onPressed: () async {
-                          sheetResult = await showCraftMultiSelectorSheet<String>(
-                            context: context,
-                            title: 'Мультивыбор',
-                            searchable: true,
-                            items: const [
-                              CraftOptionItem(
-                                value: 's1',
-                                title: 'Смена',
-                                icon: Icons.work_outline_rounded,
-                              ),
-                              CraftOptionItem(
-                                value: 's2',
-                                title: 'Отпуск',
-                                icon: Icons.beach_access_outlined,
-                              ),
-                            ],
-                            initialSelected: {'s1'},
-                            applyLabel: 'Применить',
-                            clearLabel: 'Сбросить',
-                            isRussian: true,
-                          );
+                          sheetResult =
+                              await showCraftMultiSelectorSheet<String>(
+                                context: context,
+                                title: 'Мультивыбор',
+                                searchable: true,
+                                items: const [
+                                  CraftOptionItem(
+                                    value: 's1',
+                                    title: 'Смена',
+                                    icon: Icons.work_outline_rounded,
+                                  ),
+                                  CraftOptionItem(
+                                    value: 's2',
+                                    title: 'Отпуск',
+                                    icon: Icons.beach_access_outlined,
+                                  ),
+                                ],
+                                initialSelected: {'s1'},
+                                applyLabel: 'Применить',
+                                clearLabel: 'Сбросить',
+                                isRussian: true,
+                              );
                         },
                         child: const Text('Открыть мультивыбор'),
                       ),
@@ -334,9 +335,7 @@ void main() {
         await tester.ensureVisible(simDay);
         await tester.tap(simDay);
         await tester.pumpAndSettle();
-        final currentState = container
-            .read(appControllerProvider)
-            .requireValue;
+        final currentState = container.read(appControllerProvider).requireValue;
         expect(currentState.shifts, isEmpty);
         expect(tester.takeException(), isNull);
       },
@@ -498,9 +497,7 @@ void main() {
             aqsiSyncServiceProvider.overrideWithValue(
               AqsiSyncService(secretStore: _MemSecretStore()),
             ),
-            learnedTemplateStoreProvider.overrideWithValue(
-              _MemLearnedStore(),
-            ),
+            learnedTemplateStoreProvider.overrideWithValue(_MemLearnedStore()),
           ],
         );
         addTearDown(container.dispose);
@@ -618,6 +615,43 @@ void main() {
           'AqsiSyncSheet',
           (ctx, r) => showAqsiSyncSheet(ctx, r),
         );
+        // Browser-import preview at 360dp / 1.3x text and no save before approval.
+        final beforeBrowserImport = container
+            .read(appControllerProvider)
+            .requireValue
+            .shifts
+            .length;
+        final manualTitle = find.text('Импорт JSON вручную');
+        await tester.ensureVisible(manualTitle);
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.tap(manualTitle);
+        await tester.pump(const Duration(milliseconds: 250));
+        final field = find.byType(TextField).last;
+        await tester.ensureVisible(field);
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.enterText(
+          field,
+          '{"days":[{"date":"2026-01-03","status":"work","pay":1500}]}',
+        );
+        final importButton = find.text('Импортировать JSON');
+        await tester.ensureVisible(importButton);
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.tap(importButton);
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(find.text('Проверка импорта'), findsOneWidget);
+        expect(find.text('2026-01-03'), findsOneWidget);
+        assertCleanRender(tester, 'BrowserImportPreview');
+        expect(
+          container.read(appControllerProvider).requireValue.shifts.length,
+          beforeBrowserImport,
+        );
+        await tester.tap(find.text('Отмена').last);
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(
+          container.read(appControllerProvider).requireValue.shifts.length,
+          beforeBrowserImport,
+        );
+
         await pumpAndOpenSheet(
           'LearnedShiftSheet',
           (ctx, r) => showLearnedShiftSheet(ctx, r),

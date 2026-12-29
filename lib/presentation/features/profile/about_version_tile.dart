@@ -51,6 +51,21 @@ class AboutVersionDialog extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           _ReleaseNotes(
+            version: '0.6.11 (36)',
+            changes: isRussian
+                ? const [
+                    'Открытие кабинета в браузере и импорт JSON из файла с предпросмотром.',
+                    'Частичный импорт сохраняет офлайн-смены и даты, которых нет в файле.',
+                    'Экспорт видимого календаря через отдельное расширение Chrome: требуется действующая сессия; начисления и коллеги проверяются вручную.',
+                  ]
+                : const [
+                    'Open the portal in a browser and import a JSON file with a review step.',
+                    'Partial imports preserve offline shifts and dates not present in the file.',
+                    'Optional Chrome extension exports the visible calendar; an authenticated session and manual verification of pay and colleagues are required.',
+                  ],
+          ),
+          const SizedBox(height: 14),
+          _ReleaseNotes(
             version: '0.6.10 (35)',
             changes: isRussian
                 ? const [
