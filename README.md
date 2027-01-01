@@ -1,59 +1,80 @@
-# Aperture Grafik
+<div align="center">
+  <img src="android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="112" alt="Aperture Grafik app icon">
+  <h1>Aperture Grafik</h1>
+  <p>Offline-first Android shift planner and earnings tracker for café and shift workers.</p>
+  <p><a href="https://github.com/kotpers67-spec/aperture-grafik/releases/latest">Download for Android</a> · <a href="README.ru.md">Русский</a> · <a href="CONTRIBUTING.md">Contribute</a> · <a href="https://github.com/kotpers67-spec/aperture-grafik/issues">Report an issue</a></p>
+  <p><a href="https://github.com/kotpers67-spec/aperture-grafik/releases/latest"><img alt="Latest GitHub release" src="https://img.shields.io/github/v/release/kotpers67-spec/aperture-grafik?label=release"></a> <a href="LICENSE"><img alt="GNU GPL v3" src="https://img.shields.io/badge/license-GPL--3.0-blue"></a> <img alt="Platform Android" src="https://img.shields.io/badge/platform-Android-3DDC84"> <img alt="Built with Flutter" src="https://img.shields.io/badge/Flutter-Dart-02569B"></p>
+</div>
 
-Offline-first Android MVP for café shift schedules, daily revenue and pay tracking.
+## Why Aperture Grafik?
+
+Workers with rotating schedules often need to reconcile which shifts they worked, what they earned and when they will be paid. Aperture Grafik keeps these records together on the device, without requiring an account for the core workflow or a permanent internet connection. It is an independently maintained application, not an official employer or payroll system.
 
 ## Features
 
-- Onboarding in Russian or English.
-- 3/3, 2/2, 5/2 and weekday schedules; shifts may end after midnight.
-- Advance and salary payout tracking (set advance/salary dates and amounts, view countdown to next payout, earned income since last payment, and projected payout amount).
-- Local SQLite persistence, manual extra shifts, edit/delete history and pay calculation.
-- A warm coffee-shop Material 3 design with nine palettes, including Ocean, Forest, Sakura, Warm Sunset and Slate, plus seven layered visual styles.
-- Animated page changes, shift completion and navigation icons, with a setting to turn motion off and support for the system reduced-motion preference.
-- Adaptive layouts, 48 dp touch targets, RUB-only formatting, local revenue recommendations, charts and end-of-shift reminders.
-- Revenue recommendations stay on-device: recent completed shifts and weekday patterns provide a practical reference range and a higher-than-usual warning. No order data leaves the phone.
-- UTF-8 clean JSON backup export/import with schema versioning. Backups are intentionally **not encrypted**; do not share them publicly.
-- Before opening Android's installer for an update, the app automatically saves a full JSON backup in app storage. Installation is cancelled if the backup cannot be saved; the newest eight automatic backups are retained.
+| Area | What it does |
+| --- | --- |
+| Shift planning | 3/3, 2/2, 5/2 and weekday patterns, overnight shifts, manual extra shifts, edit history and multiple workplaces. |
+| Earnings | Advance and salary dates, payout projections, daily revenue, expenses and statistics (RUB). Estimates are not official payslips. |
+| Daily use | Shift reminders, Android home-screen widgets, reports, themes and adjustable motion. |
+| Accessibility | Russian and English onboarding, adaptive layouts, 48 dp touch targets and reduced-motion support. |
+| Local data | SQLite storage, JSON export/import, app-lock settings and automatic backups before APK updates. |
+| Optional integrations | AQSI portal/import and configurable import templates; desktop browser export prototype. |
 
-## Architecture
+## Install
 
-The app is organized as `presentation → application → domain ← data`:
+1. Open [the latest GitHub release](https://github.com/kotpers67-spec/aperture-grafik/releases/latest).
+2. Download the APK under **Assets** (not the source ZIP). Check the supplied checksum if present.
+3. On Android, allow installation from the browser or file manager only when needed. Install **over** the existing APK if updating; do not uninstall or clear app data first.
+4. Choose a language and work schedule. Export a backup from Profile before making major changes.
 
-- `domain`: pure models plus schedule and finance rules.
-- `application`: Riverpod state controller and use-case coordination.
-- `data`: SQLite repository; it can later be replaced with a Firebase adapter without changing the domain/UI.
-- `presentation`: Material 3 screens and widgets.
+The latest published release at the time of this documentation update is [v0.6.11 (build 36)](https://github.com/kotpers67-spec/aperture-grafik/releases/tag/v0.6.11). Check the release page for the current version and release notes.
 
-## Local setup
+## Data, privacy and limitations
 
-Flutter 3.44.4 / Dart 3.12.2 is installed for this workspace in `F:\Development\flutter`.
+- Local schedules, earnings and revenue recommendations work offline. Diagnostics are optional and off until explicit consent; see [TELEMETRY.md](TELEMETRY.md) for the exact data flows, consent choices and opt-out.
+- JSON backups are **not encrypted** and may contain private schedules and amounts. Export only to a trusted location; never attach a real backup to a public issue. Import validates the top-level schema before writing state. Before opening Android's installer, the updater saves a backup; installation is cancelled if that fails. The newest eight automatic backups are retained.
+- The [desktop Chrome/Edge import prototype](browser-import/README.md) reads visible calendar data only on user action in an authorized portal tab. Amounts and coworkers must be reviewed manually. It does not retrieve session credentials or accept invitations. It exports a local JSON file; the app previews import and preserves omitted dates and offline records. Real AQSI compatibility has **not** been verified for v0.6.11.
+- Contributions and bug reproductions should use synthetic records. Do not send employee information, invitations, passwords, tokens or financial documents.
 
-```powershell
+## Build from source
+
+Requirements: Flutter with Dart compatible with `pubspec.yaml` (Dart ^3.8.0; the maintained workspace used Flutter 3.44.4 / Dart 3.12.2), Android SDK and JDK 17. See the [Flutter installation guide](https://docs.flutter.dev/get-started/install).
+
+```sh
+git clone https://github.com/kotpers67-spec/aperture-grafik.git
+cd aperture-grafik
+flutter doctor
 flutter pub get
 flutter analyze
 flutter test
 flutter build apk --debug
 ```
 
-If `flutter.bat` is blocked by the local Windows launcher, invoke Flutter through its verified tool snapshot:
+Debug APK: `build/app/outputs/flutter-apk/app-debug.apk`. Run on a connected device or emulator with `flutter run`. A self-built debug APK is not a signed official update. Never share signing keys or Android `key.properties`.
 
-```powershell
-& 'F:\Development\flutter\bin\cache\dart-sdk\bin\dart.exe' --packages='F:\Development\flutter\packages\flutter_tools\.dart_tool\package_config.json' 'F:\Development\flutter\bin\cache\flutter_tools.snapshot' analyze
+For the optional browser prototype (Node.js):
+
+```sh
+cd browser-import
+node --test capture.test.mjs export.test.mjs
 ```
 
-An Android SDK and JDK 17 are additionally required for APK builds. The project has no Firebase configuration or production secrets.
+## Repository layout
 
-## Support / Поддержать проект
+| Directory | Responsibility |
+| --- | --- |
+| [lib/domain](lib/domain) | Models, schedules and finance rules |
+| [lib/application](lib/application) | Riverpod state and use cases |
+| [lib/data](lib/data) | SQLite repository |
+| [lib/presentation](lib/presentation) | Material 3 screens and widgets |
+| [lib/core](lib/core) | Notifications, update-related platform services, sync, theme, diagnostics and security |
+| [android](android) | Android application and native integrations |
+| [test](test) | Automated Dart/Flutter regression tests |
+| [browser-import](browser-import) | Optional desktop import prototype and tests |
 
-If Aperture Grafik makes your shifts a little easier to manage, thank you for
-supporting the project. It helps keep the app local, simple, and actively
-maintained. Please double-check the network before sending anything.
+## Help maintain the project
 
-- Bitcoin (BTC, Bitcoin network): `bc1qhft9dxkn0g07zm9ht8zrfqyrh85djhueu4q49k`
-- Ethereum (ETH, Ethereum network): `0x5311B0318A24F63196A572b447609bc336A4C7b2`
-- Solana (SOL, Solana network): `9i76uPGouNh8KVB8LtippfFY7p6kG2ZSLbtLwPqb6i76`
-- USDT (Tether, Solana/SPL network): `9i76uPGouNh8KVB8LtippfFY7p6kG2ZSLbtLwPqb6i76`
+See [CONTRIBUTING.md](CONTRIBUTING.md) for reproducible bug reports, development and pull requests, [SECURITY.md](SECURITY.md) for responsible disclosure, and [DESIGN.md](DESIGN.md) for design context. The source and release history are public under the [GNU General Public License, version 3](LICENSE). For optional financial support, see [SUPPORT.md](SUPPORT.md).
 
-## Backup format
-
-The exported JSON has `schemaVersion: 1`. Import validates the top-level schema before replacing the single SQLite state transaction. Invalid or incompatible files leave existing data untouched.
+Aperture Grafik is an independent project. GitHub issue reports and contributions are welcome.
